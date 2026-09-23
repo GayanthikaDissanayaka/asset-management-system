@@ -34,12 +34,24 @@ const EMPTY_FORM = {
   feederId: '',
   segmentCode: '',
   voltageLevel: '33kV',
+  status: 'ACTIVE',
   remarks: '',
 };
 
 const blankCscRow = () => ({ uid: Math.random().toString(36).slice(2), cscId: '', lengthKm: '' });
 
-const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose, onSaved }) => {
+const AddSegmentDialog = ({
+  open,
+  options,
+  optionsError,
+  onRetryOptions,
+  onClose,
+  onSaved,
+  /* A segment row to rewrite instead of adding a new one. The same form
+     either way: an edit that offered different fields from the entry
+     would be a second place for the rules to drift. */
+  editing = null,
+}) => {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(EMPTY_FORM);
   const [cscRows, setCscRows] = useState([blankCscRow()]);
@@ -94,6 +106,57 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
   );
 
   const ready = Boolean(options) && allAreas.length > 0;
+
+  /*
+   * Editing: fill the blank form in from the row.
+   *
+   * Placed after the options memo because it needs allAreas: the row
+   * carries an area but not a province, and the province picker steers
+   * the area list, so the province is read back through the area. The
+   * options can also arrive after the dialog opens, which is why this is
+   * a separate effect from the reset above rather than part of it.
+   *
+   * A segment wholly inside one CSC has NO portion rows -- that absence
+   * is what makes v_segment_csc_share fall back to the register row --
+   * so its single CSC row is rebuilt from the register's own csc_id and
+   * length instead.
+   */
+  useEffect(() => {
+    if (!open || !editing || allAreas.length === 0) return;
+
+    const areaId = String(editing.area_id ?? '');
+    const province = allAreas.find((a) => String(a.area_id) === areaId)?.province_id;
+
+    setForm({
+      provinceId: province ? String(province) : '',
+      areaId,
+      feederId: editing.feeder_id ? String(editing.feeder_id) : '',
+      segmentCode: editing.segment_code || '',
+      voltageLevel: editing.voltage_level || '33kV',
+      status: editing.status || 'ACTIVE',
+      remarks: editing.remarks || '',
+    });
+
+    const portions = Array.isArray(editing.csc_portions) ? editing.csc_portions : [];
+
+    setCscRows(
+      (portions.length > 0
+        ? portions
+        : [{ csc_id: editing.csc_id, length_km: editing.length_km }]
+      ).map((p) => ({
+        uid: Math.random().toString(36).slice(2),
+        cscId: p.csc_id ? String(p.csc_id) : '',
+        lengthKm:
+          p.length_km === null || p.length_km === undefined ? '' : String(p.length_km),
+      }))
+    );
+
+    const next = {};
+    for (const item of Array.isArray(editing.items) ? editing.items : []) {
+      next[String(item.asset_type_id)] = String(item.quantity);
+    }
+    setQuantities(next);
+  }, [open, editing, allAreas]);
 
   const areas = useMemo(
     () =>
@@ -253,16 +316,27 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
       setSaving(true);
       setSaveError('');
 
-      const { data } = await axiosClient.post('/network/segments', {
+      const payload = {
         cscs,
         feeder_id: form.feederId || null,
         segment_code: form.segmentCode.trim(),
         voltage_level: form.voltageLevel,
+        status: form.status || 'ACTIVE',
         remarks: form.remarks.trim() || null,
         items,
-      });
+      };
 
-      onSaved(data?.message || 'Segment saved.');
+      /* PATCH rewrites the segment in place, portions and conductor
+         lines included; POST adds a new one. Same payload either way, so
+         the two paths cannot disagree about what a segment is. */
+      const { data } = editing
+        ? await axiosClient.patch(
+            `/network/segments/${editing.segment_register_id}`,
+            payload
+          )
+        : await axiosClient.post('/network/segments', payload);
+
+      onSaved(data?.message || (editing ? 'Segment updated.' : 'Segment saved.'));
     } catch (err) {
       const fieldErrors = err.response?.data?.errors;
       if (fieldErrors?.segment_code) {
@@ -297,10 +371,14 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
       >
         <header className="dialog-head">
           <div>
-            <h2 id="add-segment-title">Add HV length</h2>
+            <h2 id="add-segment-title">
+              {editing ? `Edit ${editing.segment_code}` : 'Add HV length'}
+            </h2>
             <p>
               {step === 1
-                ? 'Where the segment runs, and the conductor it is built from.'
+                ? editing
+                  ? 'Saving replaces this segment, its CSC portions and its conductor lines.'
+                  : 'Where the segment runs, and the conductor it is built from.'
                 : `What is installed along ${
                     chosenCscNames.join(' and ') || 'this segment'
                   }.`}
@@ -661,7 +739,11 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
                 onClick={submit}
                 disabled={saving}
               >
-                {saving ? 'Saving...' : 'Save segment'}
+                {saving
+                  ? 'Saving...'
+                  : editing
+                    ? 'Save changes'
+                    : 'Save segment'}
               </button>
             )}
           </div>

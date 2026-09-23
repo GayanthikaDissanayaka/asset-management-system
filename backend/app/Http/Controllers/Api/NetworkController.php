@@ -149,6 +149,30 @@ class NetworkController extends Controller
             ->selectRaw('COALESCE(SUM(s.length_km), 0) as total_km')
             ->first();
 
+        /*
+         * What the line is BUILT FROM -- Raccoon, Weasel, Copper and the
+         * rest -- for the same filtered set. "3,596 km of line" does not
+         * tell a planner what to order; this does.
+         *
+         * Matched on DISTINCT segment ids, not on the share rows. A
+         * segment crossing a boundary has one row per CSC in
+         * v_segment_csc_share, and joining the conductor lines to those
+         * would count its conductor once per CSC. The route length is
+         * split between CSCs; the conductor on it is not.
+         */
+        $conductors = DB::table('segment_asset as sa')
+            ->join('asset_types as t', 't.asset_type_id', '=', 'sa.asset_type_id')
+            ->whereIn(
+                'sa.segment_register_id',
+                $base()->select('s.segment_register_id')->distinct()
+            )
+            ->select('t.asset_type_id', 't.type_code', 't.type_name', 'sa.unit_of_measure')
+            ->selectRaw('ROUND(SUM(sa.quantity), 3) as quantity')
+            ->selectRaw('COUNT(DISTINCT sa.segment_register_id) as segment_count')
+            ->groupBy('t.asset_type_id', 't.type_code', 't.type_name', 'sa.unit_of_measure')
+            ->orderByDesc('quantity')
+            ->get();
+
         return response()->json([
             'level'   => $level,
             'filters' => [
@@ -156,8 +180,9 @@ class NetworkController extends Controller
                 'csc_id'  => $v['csc_id'] ?? null,
                 'voltage' => $v['voltage'] ?? null,
             ],
-            'totals'  => $totals,
-            'rows'    => $rows,
+            'totals'     => $totals,
+            'rows'       => $rows,
+            'conductors' => $conductors,
         ]);
     }
 

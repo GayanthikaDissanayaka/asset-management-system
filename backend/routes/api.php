@@ -14,6 +14,8 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\AssetExplorerController;
 use App\Http\Controllers\Api\NetworkController;
 use App\Http\Controllers\Api\SearchController;
+use App\Http\Controllers\Api\ChangeHistoryController;
+use App\Http\Controllers\Api\SegmentEditController;
 use App\Http\Controllers\Api\SegmentImportController;
 use App\Http\Controllers\Api\TransformerEntryController;
 use App\Http\Controllers\Api\NotificationController;
@@ -84,6 +86,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('last-activity', [DashboardController::class, 'assetLastActivity']);
     });
 
+    /* What changed, who changed it, what it was before. Read-only: the
+       entries are written by the database's own triggers and by
+       SegmentEditController. Any signed-in user may read it -- a record
+       only the person who might hide something can see is not a record. */
+    Route::prefix('history')->group(function () {
+        Route::get('/', [ChangeHistoryController::class, 'index']);
+        Route::get('{audit}', [ChangeHistoryController::class, 'show'])
+            ->where('audit', 'AUD-\d+');
+    });
+
     Route::prefix('network')->group(function () {
         Route::get('length/by-area', [NetworkController::class, 'lineLengthByArea']);
         Route::get('length/by-csc', [NetworkController::class, 'lineLengthByCsc']);
@@ -131,6 +143,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::middleware(['auth:sanctum', 'role:ADMIN,AREA_ENGINEER,ENGINEER'])
             ->group(function () {
                 Route::post('segments', [NetworkController::class, 'storeSegment']);
+
+                /* Changing and removing an existing segment. Its own
+                   controller because it writes, and because a delete
+                   cascades through four child tables and has to be
+                   recorded in audit_log before it does. */
+                Route::patch('segments/{segment}', [SegmentEditController::class, 'update'])
+                    ->where('segment', 'SRG-\d+');
+                Route::delete('segments/{segment}', [SegmentEditController::class, 'destroy'])
+                    ->where('segment', 'SRG-\d+');
+
                 // Loading a spreadsheet of segments. Its own controller
                 // because it writes to the register.
                 Route::post('import', [SegmentImportController::class, 'import']);

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import axiosClient from '../../../api/axiosClient';
 import DataTable from './DataTable';
 import AddSegmentDialog from './AddSegmentDialog';
+import ConfirmDeleteDialog from './ConfirmDeleteDialog';
 import ImportDialog from './ImportDialog';
 import { downloadFromApi } from './fileTransfer';
 import { useCurrentUser, canWriteNetwork } from './session';
@@ -250,6 +251,12 @@ const NetworkRegister = ({
   const [importOpen, setImportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
+  /* The segment being rewritten, and the one waiting on "are you sure".
+     Both hold the register row itself, which already carries its CSC
+     portions and conductor lines, so neither needs another request. */
+  const [editSegment, setEditSegment] = useState(null);
+  const [deleteSegment, setDeleteSegment] = useState(null);
+
   const config = VIEWS[view];
 
   /*
@@ -438,9 +445,21 @@ const NetworkRegister = ({
   }, []);
 
   const openAdd = useCallback(() => {
+    setEditSegment(null);
     setAddOpen(true);
     if (!options) loadOptions();
   }, [options, loadOptions]);
+
+  /* Editing reuses the entry dialog, so it needs the same options -- the
+     areas, CSCs, feeders and asset types the form is built from. */
+  const openEdit = useCallback(
+    (row) => {
+      setEditSegment(row);
+      setAddOpen(true);
+      if (!options) loadOptions();
+    },
+    [options, loadOptions]
+  );
 
   // Zero is the initial value, so it is not a request to open anything.
   useEffect(() => {
@@ -449,6 +468,56 @@ const NetworkRegister = ({
     // dialog every time the options finish loading.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openAddSignal]);
+
+  /*
+   * Edit and Delete, on the Segments tab only.
+   *
+   * Added here rather than in the VIEWS table at module scope because
+   * the column depends on who is signed in. A viewer sees the register
+   * without the column at all: a disabled button on every row of 1,327
+   * is noise that never becomes useful.
+   *
+   * Segments are the only rows that get this. The other tabs are
+   * roll-ups -- a "row" on the Areas tab is a sum, not a record, and
+   * there is nothing there to delete.
+   */
+  const columns = useMemo(() => {
+    if (view !== 'segments' || !mayWrite) return config.columns;
+
+    return [
+      ...config.columns,
+      {
+        key: 'row_actions',
+        label: '',
+        render: (row) => (
+          <span className="row-actions">
+            <button
+              type="button"
+              className="row-action"
+              onClick={(e) => {
+                e.stopPropagation();
+                openEdit(row);
+              }}
+              title={`Edit ${row.segment_code}`}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="row-action is-danger"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeleteSegment(row);
+              }}
+              title={`Delete ${row.segment_code}`}
+            >
+              Delete
+            </button>
+          </span>
+        ),
+      },
+    ];
+  }, [view, mayWrite, config.columns, openEdit]);
 
   /* The report, not the raw dump. It opens with the province, then a
      block per area, then a block per CSC, each answering what is
@@ -692,7 +761,7 @@ const NetworkRegister = ({
         <div className="chart-empty">Loading {config.label.toLowerCase()}...</div>
       ) : (
         <DataTable
-          columns={config.columns}
+          columns={columns}
           rows={rows}
           rowKey={ROW_KEYS[view]}
           initialSortKey={config.sort}
@@ -719,8 +788,24 @@ const NetworkRegister = ({
         options={options}
         optionsError={optionsError}
         onRetryOptions={loadOptions}
-        onClose={() => setAddOpen(false)}
-        onSaved={afterWrite}
+        editing={editSegment}
+        onClose={() => {
+          setAddOpen(false);
+          setEditSegment(null);
+        }}
+        onSaved={(message) => {
+          setEditSegment(null);
+          afterWrite(message);
+        }}
+      />
+
+      <ConfirmDeleteDialog
+        segment={deleteSegment}
+        onCancel={() => setDeleteSegment(null)}
+        onDeleted={(message) => {
+          setDeleteSegment(null);
+          afterWrite(message);
+        }}
       />
 
       <ImportDialog

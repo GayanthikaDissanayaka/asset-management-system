@@ -1109,6 +1109,269 @@
 
 .dialog-foot-right { display: flex; gap: 9px; }
 
+/* =====================================================================
+   EDIT, DELETE AND HISTORY
+
+   Row actions on the Segments tab, the "are you sure" that precedes a
+   delete, and the History dialog that shows what a change replaced.
+   ===================================================================== */
+
+/* Held together so the two buttons read as one control, and kept to the
+   right of the row where a destructive action is out of the path of
+   someone scanning the codes down the left. */
+.row-actions {
+  display: inline-flex;
+  gap: 6px;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.row-action {
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--dash-line-strong);
+  background: #FFFFFF;
+  color: var(--dash-ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.row-action:hover {
+  border-color: var(--dash-maroon);
+  color: var(--dash-maroon);
+  background: #FDF6F9;
+}
+
+.row-action.is-danger:hover {
+  border-color: #A41B2E;
+  color: #A41B2E;
+  background: #FDF3F4;
+}
+
+.dash-btn-danger {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 9px;
+  border: 1px solid #8E1526;
+  background: #A41B2E;
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.dash-btn-danger:hover:not(:disabled) {
+  background: #8E1526;
+  box-shadow: 0 2px 8px rgba(142, 21, 38, 0.28);
+}
+
+.dash-btn-danger:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.dialog-head.is-danger {
+  background: linear-gradient(135deg, #8E1526 0%, #5E0C18 100%);
+}
+
+.confirm-panel { max-width: 520px; }
+
+.confirm-facts {
+  display: grid;
+  grid-template-columns: minmax(78px, auto) 1fr;
+  gap: 6px 14px;
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+
+.confirm-facts > div { display: contents; }
+
+.confirm-facts dt {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dash-ink-muted);
+  padding-top: 2px;
+}
+
+.confirm-facts dd {
+  margin: 0;
+  color: var(--dash-ink);
+}
+
+.confirm-facts dd .depot-code { margin-left: 7px; }
+
+.confirm-lead {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dash-ink);
+}
+
+.confirm-group {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--dash-line);
+  border-radius: 9px;
+  background: #FBF7F9;
+}
+
+.confirm-group h3 {
+  margin: 0 0 7px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dash-ink-muted);
+}
+
+.confirm-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+
+.confirm-group li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  border-bottom: 1px dotted var(--dash-line);
+}
+
+.confirm-group li:last-child { border-bottom: none; }
+
+.confirm-note {
+  margin: 7px 0 0;
+  font-size: 11.5px;
+  color: var(--dash-ink-muted);
+}
+
+/* ------------------------------------------------------------ history */
+
+.history-panel {
+  max-width: 1040px;
+  width: 96vw;
+}
+
+.history-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.history-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.history-chip {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--dash-line-strong);
+  background: #FFFFFF;
+  color: var(--dash-ink);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.history-chip span {
+  margin-left: 5px;
+  font-size: 11px;
+  color: var(--dash-ink-muted);
+}
+
+.history-chip:hover { border-color: var(--dash-maroon); }
+
+.history-chip.is-active {
+  background: var(--dash-maroon);
+  border-color: var(--dash-maroon);
+  color: #FFFFFF;
+}
+
+.history-chip.is-active span { color: rgba(255, 255, 255, 0.78); }
+
+/* Colour carries the action so a deletion is findable by eye in a list
+   of two thousand entries. */
+.history-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.history-pill.is-insert { background: #E8F4EC; color: #1E6B3A; border-color: #BFE0CB; }
+.history-pill.is-update { background: #FDF3E0; color: #8A5A10; border-color: #F0DCB4; }
+.history-pill.is-delete { background: #FBEBEC; color: #A41B2E; border-color: #EFC8CC; }
+
+.history-count {
+  margin: 9px 0 0;
+  font-size: 12px;
+  color: var(--dash-ink-muted);
+}
+
+.history-entry-head { margin: 12px 0 14px; }
+
+.history-entry-head h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  color: var(--dash-ink);
+}
+
+.history-entry-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--dash-ink-muted);
+}
+
+.history-note {
+  margin-top: 7px !important;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #FBF7F9;
+  border: 1px solid var(--dash-line);
+  color: var(--dash-ink) !important;
+}
+
+/* Before and after side by side, because the question is what changed
+   and that is a comparison, not two separate readings. */
+.history-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.history-side {
+  padding: 12px 14px;
+  border: 1px solid var(--dash-line);
+  border-radius: var(--dash-radius);
+  background: #FFFFFF;
+  min-width: 0;
+}
+
+.history-side h4 {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dash-ink-muted);
+}
+
+@media (max-width: 860px) {
+  .history-sides { grid-template-columns: 1fr; }
+}
+
 .dialog-error {
   margin-top: 14px;
   padding: 9px 12px;

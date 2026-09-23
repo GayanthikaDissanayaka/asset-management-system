@@ -71,6 +71,32 @@ const COLUMNS = {
   ],
 };
 
+/* What the line is built from. "3,596 km of HV line" does not tell a
+   planner what to order; "1,204 km of Raccoon, 890 of Weasel" does.
+   Counted on distinct segments server-side, so a run crossing a boundary
+   does not have its conductor counted once per CSC. */
+const CONDUCTOR_COLUMNS = [
+  {
+    key: 'type_name',
+    label: 'Conductor',
+    render: (r) => (
+      <>
+        <span className="depot-name">{r.type_name || 'Unknown'}</span>
+        {r.type_code && <span className="depot-code">{r.type_code}</span>}
+      </>
+    ),
+  },
+  { key: 'segment_count', label: 'On segments', numeric: true },
+  {
+    key: 'quantity',
+    label: 'Length km',
+    numeric: true,
+    decimals: 3,
+    total: 'sum',
+    share: true,
+  },
+];
+
 function nameCell(row) {
   return (
     <>
@@ -245,6 +271,7 @@ const HvLength = () => {
     });
 
   const totals = data?.totals;
+  const conductors = useMemo(() => toArray(data?.conductors), [data]);
   const filtered =
     Boolean(filters.provinceId || filters.areaId || filters.cscId || filters.voltage);
 
@@ -463,18 +490,49 @@ const HvLength = () => {
           level regroup the table below to it, so the summary is also the
           way into the detail. */}
       <section className="summary-cards hv-totals">
-        <div className="summary-card accent-1">
-          <span className="summary-label">HV Length</span>
+        {/* The total, and what it is made of. Opening it splits the
+            kilometres by conductor type instead of leaving one number
+            that cannot be acted on. */}
+        <button
+          type="button"
+          className={`summary-card is-clickable accent-1${
+            panel === 'conductors' ? ' is-current' : ''
+          }`}
+          onClick={() => setPanel('conductors')}
+          title="Break this down by conductor type"
+        >
+          <span className="summary-label">
+            HV Length
+            <span className="summary-more" aria-hidden="true">
+              {panel === 'conductors' ? 'Shown below' : 'By conductor →'}
+            </span>
+          </span>
           <span className="summary-value">
             {formatNumber(num(totals?.total_km), 2)} km
           </span>
           <span className="summary-hint">
-            {filtered ? 'Matching the filters above' : 'Whole province'}
+            {conductors.length > 0
+              ? `${conductors.length} conductor type${conductors.length === 1 ? '' : 's'} recorded`
+              : filtered
+                ? 'Matching the filters above'
+                : 'Whole province'}
           </span>
-        </div>
+        </button>
 
-        <div className="summary-card accent-2">
-          <span className="summary-label">Segments</span>
+        <button
+          type="button"
+          className={`summary-card is-clickable accent-2${
+            panel === 'register' ? ' is-current' : ''
+          }`}
+          onClick={() => setPanel('register')}
+          title="List every segment"
+        >
+          <span className="summary-label">
+            Segments
+            <span className="summary-more" aria-hidden="true">
+              {panel === 'register' ? 'Shown below' : 'List them →'}
+            </span>
+          </span>
           <span className="summary-value">
             {formatNumber(num(totals?.distinct_segments))}
           </span>
@@ -483,7 +541,7 @@ const HvLength = () => {
               ? `${formatNumber(num(totals.crossing_count))} cross a CSC boundary`
               : 'None cross a boundary'}
           </span>
-        </div>
+        </button>
 
         {[
           { key: 'csc', accent: 'accent-3', label: 'CSCs', value: totals?.csc_count, hint: 'Consumer service centres counted' },
@@ -494,9 +552,14 @@ const HvLength = () => {
             type="button"
             key={tile.key}
             className={`summary-card is-clickable ${tile.accent}${
-              level === tile.key ? ' is-current' : ''
+              level === tile.key && panel === 'breakdown' ? ' is-current' : ''
             }`}
-            onClick={() => setLevel(tile.key)}
+            onClick={() => {
+              setLevel(tile.key);
+              // The breakdown is what these regroup, so bring it back if
+              // the conductor or register tab is showing.
+              setPanel('breakdown');
+            }}
             title={`Group the table below by ${tile.label.toLowerCase()}`}
           >
             <span className="summary-label">
@@ -523,6 +586,7 @@ const HvLength = () => {
           <div className="register-tabs" role="tablist" aria-label="What to show">
             {[
               { key: 'breakdown', label: `${LEVELS.find((l) => l.key === level)?.label} breakdown` },
+              { key: 'conductors', label: 'By conductor' },
               { key: 'register', label: 'Network Register' },
             ].map((p) => (
               <button
@@ -539,9 +603,12 @@ const HvLength = () => {
           </div>
 
           <span className="register-summary hv-panel-hint">
-            {panel === 'breakdown'
-              ? `Share inside each row${level !== 'feeder' ? ' · select a row to open it' : ''}`
-              : 'Every row at every level · click a heading to sort'}
+            {panel === 'breakdown' &&
+              `Share inside each row${level !== 'feeder' ? ' · select a row to open it' : ''}`}
+            {panel === 'conductors' &&
+              'Kilometres of each conductor, counted once per segment'}
+            {panel === 'register' &&
+              'Every row at every level · click a heading to sort'}
           </span>
         </div>
 
@@ -572,6 +639,28 @@ const HvLength = () => {
               />
             )}
           </>
+        ) : null}
+
+        {panel === 'conductors' ? (
+          loading && !data ? (
+            <div className="chart-empty">Loading conductors...</div>
+          ) : conductors.length === 0 ? (
+            <div className="chart-empty">
+              No conductor lines recorded for these segments. Conductor
+              quantities are entered with a segment, under &ldquo;MV conductor
+              length&rdquo;.
+            </div>
+          ) : (
+            <DataTable
+              columns={CONDUCTOR_COLUMNS}
+              rows={conductors}
+              rowKey={(r) => r.asset_type_id}
+              initialSortKey="quantity"
+              footerLabel="All conductor"
+              emptyMessage="No conductor recorded."
+              maxHeight={360}
+            />
+          )
         ) : null}
 
         {/* Kept mounted and hidden rather than unmounted, for two

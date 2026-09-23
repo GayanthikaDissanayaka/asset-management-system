@@ -18,6 +18,7 @@ import PlaceFilter, {
 } from './Components/PlaceFilter';
 import TransformerMixChart from './Components/TransformerMixChart';
 import ApprovalsDialog from './Components/ApprovalsDialog';
+import HistoryDialog from './Components/HistoryDialog';
 import GlobalSearch from './Components/GlobalSearch';
 import { toArray, num, pick, readUnits, readKva, readAreaName } from './Components/data';
 import { useCurrentUser, canWriteNetwork } from './Components/session';
@@ -69,6 +70,13 @@ const Icon = {
       <circle cx="12" cy="12" r="9" />
     </svg>
   ),
+  History: (props) => (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M12 7v5l3 2" />
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
+      <path d="M3 4v4h4" />
+    </svg>
+  ),
   Logout: (props) => (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}>
       <path d="M9 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4" />
@@ -116,6 +124,7 @@ const Dashboard = () => {
 
   const [welcome, setWelcome] = useState(null);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
   const [tileOpen, setTileOpen] = useState(null);
@@ -545,6 +554,16 @@ const Dashboard = () => {
     });
   }
 
+  /* Below Approvals, and open to everyone signed in. A record only the
+     person who might want to hide something can read is not a record. */
+  navItems.push({
+    key: 'history',
+    label: 'History',
+    icon: Icon.History,
+    onClick: () => setHistoryOpen(true),
+    title: 'What changed, who changed it, and what it was before',
+  });
+
   return (
     <div className={`dashboard-page${refreshing ? ' is-refreshing' : ''}`}>
       {/* ================= HEADER ================= */}
@@ -947,6 +966,8 @@ const Dashboard = () => {
           </section>
         </div>
       </div>
+
+      <HistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
 
       <ApprovalsDialog
         open={approvalsOpen}
