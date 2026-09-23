@@ -76,8 +76,12 @@ one **CSC** (Consumer Service Centre). Areas and province totals are
 roll-ups of the CSCs beneath them — nothing is stored at area level, so
 the levels cannot drift apart.
 
-`csc_aliases` holds the other spellings source spreadsheets have used for
-a CSC, so an import can match "Badulla CSC" to the right row.
+The other spellings source spreadsheets use for a CSC — "Hali Ela" for
+Haliela, "Bibile" for Bibila — are **not** in a table. They are the
+`ALIASES` list in `app/Support/PlaceResolver.php`, which is what matches
+them on import. There was a `csc_aliases` table; it was dropped, because
+eight fixed entries are easier to read and review in the resolver that
+uses them than in a table nobody thinks to open.
 
 ---
 

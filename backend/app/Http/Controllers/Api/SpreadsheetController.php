@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\PlaceResolver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -262,10 +263,9 @@ class SpreadsheetController extends Controller
             ->get()
             ->groupBy('origin_csc_id');
 
-        $aliasesByCsc = DB::table('csc_aliases')
-            ->select('csc_id', 'alias_name')
-            ->get()
-            ->groupBy('csc_id');
+        /* The accepted spellings come from the resolver that does the
+           matching, so the sheet cannot promise one it would refuse. */
+        $resolver = new PlaceResolver();
 
         foreach (
             DB::table('csc_depots as d')
@@ -277,7 +277,7 @@ class SpreadsheetController extends Controller
                 $csc->csc_code,
                 $csc->csc_name,
                 $csc->area_name,
-                $aliasesByCsc->get($csc->csc_id, collect())->pluck('alias_name')->implode(', '),
+                implode(', ', $resolver->aliasesFor($csc->csc_code)),
                 $feedersByCsc->get($csc->csc_id, collect())->pluck('feeder_code')->implode(', '),
             ];
         }

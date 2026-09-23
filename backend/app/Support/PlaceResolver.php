@@ -32,12 +32,40 @@ use Illuminate\Support\Facades\DB;
  *
  *   code      exact CSC code                       BDL-CSC01
  *   name      exact CSC name                       Badulla
- *   alias     a name in csc_aliases                Hali Ela -> Haliela
+ *   alias     a spelling listed in ALIASES below   Hali Ela -> Haliela
  *   fuzzy     any of the above ignoring case,      "hali-ela", "BIBILE"
  *             spaces, hyphens and punctuation
  */
 class PlaceResolver
 {
+    /**
+     * Spellings the province's own workbooks use for a CSC, keyed by the
+     * CSC code they mean.
+     *
+     * These lived in a csc_aliases table until it was dropped. They are
+     * here rather than in the database because they are not data the
+     * application collects -- they are a fixed reading of eight source
+     * workbooks, and a list of eight entries is easier to see and to
+     * review here than in a table nobody thinks to open.
+     *
+     * Most of them are the th/t and le/la differences that fuzzy matching
+     * cannot reach on its own: normalising "Bibile" gives "bibile", and
+     * the CSC is "Bibila". Without this list those rows are refused.
+     *
+     * TO ADD ONE: put the spelling under the CSC's code. Keyed by code,
+     * not csc_id, so the line says which place it means.
+     */
+    private const ALIASES = [
+        'BDL-CSC01' => ['Badulla Town'],
+        'BDL-CSC02' => ['Hali Ela', 'Hali-Ela'],          // Haliela
+        'DIY-CSC01' => ['Diyatalawa'],                    // Diyathalawa
+        'DIY-CSC04' => ['Uvaparanagama'],                 // Uva-paranagama
+        'MAH-CSC01' => ['Mahiyangana', 'Mahiyanagana'],   // Mahiyanganaya
+        'MAH-CSC03' => ['Kandeketiya'],                   // Kandaketiya
+        'MON-CSC03' => ['Bibile'],                        // Bibila
+        'WEL-CSC03' => ['Tanamalvilla'],                  // Thanamalwila
+    ];
+
     /** csc_id => (object) csc_id, csc_code, csc_name, area_id, area_code, area_name */
     private $cscs;
 
@@ -71,15 +99,33 @@ class PlaceResolver
         }
 
         /*
-         * The alias table is the province's own record of what its CSCs
-         * get called in practice -- "Mahiyangana" for Mahiyanganaya,
-         * "Bibile" for Bibila. It already existed and the importer was
-         * ignoring it entirely.
+         * What the province's CSCs get called in practice --
+         * "Mahiyangana" for Mahiyanganaya, "Bibile" for Bibila.
+         *
+         * A code in ALIASES that names no CSC is skipped rather than
+         * raising: a renamed depot should not stop every import until
+         * someone notices the stale line.
          */
-        foreach (DB::table('csc_aliases')->get() as $alias) {
-            $this->push($this->byAlias, $alias->alias_name, $alias->csc_id);
-            $this->aliasExact[$alias->alias_name] = true;
+        $byCscCode = $this->cscs->keyBy('csc_code');
+
+        foreach (self::ALIASES as $cscCode => $spellings) {
+            $csc = $byCscCode->get($cscCode);
+
+            if ($csc === null) {
+                continue;
+            }
+
+            foreach ($spellings as $spelling) {
+                $this->push($this->byAlias, $spelling, $csc->csc_id);
+                $this->aliasExact[$spelling] = true;
+            }
         }
+    }
+
+    /** The accepted spellings for one CSC, for the import template. */
+    public function aliasesFor(string $cscCode): array
+    {
+        return self::ALIASES[$cscCode] ?? [];
     }
 
     /**
@@ -125,7 +171,7 @@ class PlaceResolver
         /*
          * Nothing matched even loosely. Naming the near misses is what
          * turns "unknown CSC" into something the reader can act on --
-         * usually a typo or an alias worth adding to csc_aliases.
+         * usually a typo, or a spelling worth adding to ALIASES.
          */
         return $this->fail(
             "Could not match '{$cscText}' to a CSC." . $this->suggest($cscText)
@@ -210,10 +256,10 @@ class PlaceResolver
      * Whether the text matched the way it was written, rather than only
      * after normalising.
      *
-     * A recorded alias counts as exact: "Hali Ela" is the province's own
-     * spelling, held in csc_aliases on purpose, and reporting it as a
-     * guess would tell the reader to go and check something that was
-     * never uncertain.
+     * A listed alias counts as exact: "Hali Ela" is the province's own
+     * spelling, in ALIASES on purpose, and reporting it as a guess would
+     * tell the reader to go and check something that was never
+     * uncertain.
      */
     private function isExact(string $how, string $text, object $csc): bool
     {
@@ -233,7 +279,15 @@ class PlaceResolver
 
         $ids = $this->areaByKey[$this->key($text)] ?? [];
 
-        return count($ids) === 1 ? (int) $ids[0] : null;
+        /*
+         * A STRING. area_id is a code now -- 'ARE-03' -- and the (int)
+         * cast left here by the text-key migration turned every one of
+         * them into 0. Nothing failed loudly: lookup() compares
+         * $csc->area_id === $areaId, so the comparison was always false
+         * and every row that named both an area and a CSC was refused
+         * with "Row says area X but ... Fix one of them."
+         */
+        return count($ids) === 1 ? (string) $ids[0] : null;
     }
 
     /** Near misses, so an unmatched name points somewhere useful. */
