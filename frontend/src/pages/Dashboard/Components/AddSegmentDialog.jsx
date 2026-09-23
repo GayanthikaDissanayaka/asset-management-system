@@ -237,13 +237,17 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
       return;
     }
 
+    /* Ids go out as the STRINGS they are. They are codes now --
+       'TYP-012', 'CSC-001', 'FDR-004' -- and Number() makes NaN of
+       every one, which JSON.stringify writes as null. The server then
+       reports the field as missing when the form had it filled in. */
     const items = Object.entries(quantities)
-      .map(([id, value]) => ({ asset_type_id: Number(id), quantity: num(value) }))
+      .map(([id, value]) => ({ asset_type_id: id, quantity: num(value) }))
       .filter((i) => i.quantity > 0);
 
     const cscs = cscRows
       .filter((r) => r.cscId)
-      .map((r) => ({ csc_id: Number(r.cscId), length_km: num(r.lengthKm) }));
+      .map((r) => ({ csc_id: r.cscId, length_km: num(r.lengthKm) }));
 
     try {
       setSaving(true);
@@ -251,7 +255,7 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
 
       const { data } = await axiosClient.post('/network/segments', {
         cscs,
-        feeder_id: form.feederId ? Number(form.feederId) : null,
+        feeder_id: form.feederId || null,
         segment_code: form.segmentCode.trim(),
         voltage_level: form.voltageLevel,
         remarks: form.remarks.trim() || null,

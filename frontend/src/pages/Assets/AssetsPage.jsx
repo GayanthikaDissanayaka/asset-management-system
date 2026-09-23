@@ -313,7 +313,9 @@ const AssetsPage = () => {
     const cscId = searchParams.get('csc_id');
     const term = searchParams.get('search');
 
-    if (tx) setTransformerId(Number(tx));
+    // Left as the string it is: a transformer id is 'TRF-00123' now,
+    // and Number() would make NaN of it, opening nothing.
+    if (tx) setTransformerId(tx);
 
     if (areaId || cscId || term) {
       setFilters({

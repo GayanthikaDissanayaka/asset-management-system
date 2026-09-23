@@ -173,7 +173,12 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
     );
 
     const common = {
-      csc_id: Number(cscId),
+      /* Sent as the STRING it is. These ids are codes now -- 'CSC-001',
+         'TYP-012' -- and Number() turns every one of them into NaN,
+         which JSON.stringify writes as null. The server then answers
+         "The csc id field is required" about a field the form had
+         filled in. */
+      csc_id: cscId,
       install_date: installDate || null,
       remarks: remarks.trim() || null,
     };
@@ -191,7 +196,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
         const { data } = await axiosClient.post('/network/transformers', {
           ...common,
           transformers: txRows.map((r) => ({
-            asset_type_id: Number(r.assetTypeId),
+            asset_type_id: r.assetTypeId,
             serial_no: r.serialNo.trim(),
             old_sin_no: r.sinNo.trim() || null,
             substation_name: r.substation.trim(),
@@ -212,7 +217,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
         const { data } = await axiosClient.post('/network/assets/records', {
           ...common,
           items: countRows.map((r) => ({
-            asset_type_id: Number(r.assetTypeId),
+            asset_type_id: r.assetTypeId,
             quantity: num(r.quantity),
             condition_status: r.condition || null,
           })),

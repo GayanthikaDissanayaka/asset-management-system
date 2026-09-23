@@ -549,7 +549,9 @@ export function Register() {
         phone,
         password: form.password,
         designation: form.designation.trim() || null,
-        area_id: form.areaId ? Number(form.areaId) : null,
+        // A string: area ids are 'ARE-03'. Number() sent null, so the
+        // area the person picked at sign-up was thrown away.
+        area_id: form.areaId || null,
         requested_role: form.requestedRole || null,
       });
 

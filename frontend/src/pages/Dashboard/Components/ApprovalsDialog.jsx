@@ -121,8 +121,10 @@ const ApprovalsDialog = ({ open, onClose, onChanged }) => {
         `/admin/users/${user.user_id}/approve`,
         {
           role_code: draft.roleCode,
-          area_id: draft.areaId ? Number(draft.areaId) : null,
-          csc_id: draft.cscId ? Number(draft.cscId) : null,
+          // Strings: 'ARE-03', 'CSC-001'. Number() would send null and
+          // approve the account with no scope at all.
+          area_id: draft.areaId || null,
+          csc_id: draft.cscId || null,
         }
       );
       setPending((list) => list.filter((u) => u.user_id !== user.user_id));
