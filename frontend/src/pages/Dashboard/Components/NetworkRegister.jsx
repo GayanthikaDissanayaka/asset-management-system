@@ -124,10 +124,24 @@ const VIEWS = {
     columns: [
       {
         key: 'segment_code',
-        label: 'Segment ID',
+        /* Named for the column it actually shows. It read "Segment ID",
+           which sent people looking for segment_register.segment_id --
+           a different column, an unused link to the GIS table, NULL on
+           every row. This is segment_code. */
+        label: 'Segment code',
         render: (row) => (
           <>
             <span className="depot-name">{row.segment_code}</span>
+            {/* The key the row actually has in segment_register, so
+                looking it up in the database needs no guesswork. */}
+            {row.segment_register_id && (
+              <span
+                className="depot-code"
+                title={`segment_register.segment_register_id = ${row.segment_register_id}`}
+              >
+                {row.segment_register_id}
+              </span>
+            )}
             {ENTERED_SOURCES.includes(row.source_file) && (
               <span
                 className="source-pill"
@@ -615,7 +629,7 @@ const NetworkRegister = ({
             <input
               type="search"
               className="register-search"
-              placeholder="Find a segment ID or CSC"
+              placeholder="Find a segment code or CSC"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Search segments"

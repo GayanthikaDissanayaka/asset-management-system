@@ -219,9 +219,9 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
       }
     }
 
-    if (!form.segmentCode.trim()) next.segmentCode = 'Enter the segment ID.';
+    if (!form.segmentCode.trim()) next.segmentCode = 'Enter the segment code.';
     else if (form.segmentCode.trim().length > 60)
-      next.segmentCode = 'Segment ID is too long.';
+      next.segmentCode = 'Segment code is too long.';
 
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -382,7 +382,10 @@ const AddSegmentDialog = ({ open, options, optionsError, onRetryOptions, onClose
                 </label>
 
                 <label className="field">
-                  <span>Segment ID *</span>
+                  {/* segment_code, which is what this writes. The key
+                      the database gives the row is segment_register_id
+                      and is allocated on save. */}
+                  <span>Segment code *</span>
                   <input
                     type="text"
                     value={form.segmentCode}
