@@ -67,6 +67,11 @@ class SheetReader
             'segment_length', 'distance', 'distance_km', 'length_in_km',
             'total_length', 'mv_length', 'hv_length',
         ],
+        // Optional: the GIS length of the whole segment.
+        'gis_length_km' => [
+            'gis_length_km', 'gis_length', 'gis_km', 'gis', 'gis_route_length',
+            'gis_line_length', 'gis_distance',
+        ],
         'feeder_code' => [
             'feeder_code', 'feeder', 'feeder_no', 'feeder_name', 'feeder_id',
         ],
@@ -86,6 +91,8 @@ class SheetReader
      * Earlier fields claim a heading first.
      */
     private const PATTERNS = [
+        // First: "GIS Length" is also a length, and it is the GIS one.
+        'gis_length_km' => '/(^|_)gis(_|$)/',
         'length_km'     => '/(^|_)(length|distance)(_|$)/',
         'feeder_code'   => '/(^|_)feeder(_|$)/',
         'voltage_level' => '/(^|_)(voltage|kv)(_|$)/',
@@ -100,7 +107,8 @@ class SheetReader
         'segment_code'  => 'Segment ID',
         'csc'           => 'CSC',
         'area'          => 'Area',
-        'length_km'     => 'Length (km)',
+        'length_km'     => 'P&E length (km)',
+        'gis_length_km' => 'GIS length (km)',
         'feeder_code'   => 'Feeder',
         'voltage_level' => 'Voltage',
         'remarks'       => 'Remarks',

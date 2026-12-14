@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AssetRegister;
+use App\Support\UserDataScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 /**
@@ -34,12 +37,24 @@ use Illuminate\Validation\Rule;
 class ChangeHistoryController extends Controller
 {
     /** Tables worth naming in the filter, in the order people look. */
+    /**
+     * note and ip_address are not in every copy of audit_log; where a
+     * column is missing it is read as NULL so the history still opens.
+     */
+    private static function optionalColumns(): array
+    {
+        return array_map(
+            fn ($c) => Schema::hasColumn('audit_log', $c) ? "l.{$c}" : DB::raw("NULL AS {$c}"),
+            ['note', 'ip_address']
+        );
+    }
+
     private const TABLES = [
         'segment_register' => 'Segments',
+        'segments' => 'Segments',
         'assets'           => 'Assets',
         'transformers'     => 'Transformers',
         'network_nodes'    => 'Nodes',
-        'segments'         => 'Segments (GIS)',
     ];
 
     /**
@@ -61,25 +76,36 @@ class ChangeHistoryController extends Controller
         $page  = (int) ($v['page'] ?? 1);
         $limit = (int) ($v['limit'] ?? 50);
 
-        $base = fn () => DB::table('audit_log as l')
-            ->leftJoin('users as u', 'u.user_id', '=', 'l.changed_by')
-            ->when($v['table'] ?? null, fn ($q, $t) => $q->where('l.table_name', $t))
-            ->when($v['action'] ?? null, fn ($q, $a) => $q->where('l.action', $a))
-            ->when(trim($v['search'] ?? '') !== '', function ($q) use ($v) {
+        $base = function () use ($v, $request) {
+            $query = DB::table('audit_log as l')
+                ->leftJoin('users as u', 'u.user_id', '=', 'l.changed_by');
+            $user = $request->user();
+            if (! UserDataScope::isAdmin($user) && $user->scope_level !== 'province') {
+                $query->joinSub($this->scopedRecords($user), 'visible_records', function ($join) {
+                    $join->on('visible_records.source', '=', 'l.table_name')
+                        ->on('visible_records.record_id', '=', 'l.record_id');
+                });
+            }
+
+            return $query
+                ->when($v['table'] ?? null, fn ($q, $t) => $q->where('l.table_name', $t))
+                ->when($v['action'] ?? null, fn ($q, $a) => $q->where('l.action', $a))
+                ->when(trim($v['search'] ?? '') !== '', function ($q) use ($v) {
                 $term = '%' . trim($v['search']) . '%';
                 // record_id first: quoting a code is how anyone looks for
                 // one particular thing. note carries the readable summary.
                 $q->where(fn ($w) => $w->where('l.record_id', 'like', $term)
-                    ->orWhere('l.note', 'like', $term)
+                    ->when(Schema::hasColumn('audit_log', 'note'), fn ($x) => $x->orWhere('l.note', 'like', $term))
                     ->orWhere('u.full_name', 'like', $term));
-            });
+                });
+        };
 
         $total = $base()->count();
 
         $rows = $base()
             ->select([
                 'l.audit_id', 'l.table_name', 'l.record_id', 'l.action',
-                'l.changed_at', 'l.note', 'l.ip_address',
+                'l.changed_at', ...self::optionalColumns(),
                 'l.changed_by', 'u.full_name as changed_by_name',
             ])
             // changed_at then audit_id: several rows can share a second,
@@ -100,7 +126,7 @@ class ChangeHistoryController extends Controller
             'page'       => $page,
             'limit'      => $limit,
             'last_page'  => max(1, (int) ceil($total / $limit)),
-            'tables'     => $this->tableCounts(),
+            'tables'     => $this->tableCounts($request),
             'actions'    => ['INSERT', 'UPDATE', 'DELETE'],
         ]);
     }
@@ -113,14 +139,23 @@ class ChangeHistoryController extends Controller
      * lines, and sending fifty of those to draw a table nobody has
      * opened yet is wasted on every request.
      */
-    public function show(string $audit)
+    public function show(Request $request, string $audit)
     {
-        $row = DB::table('audit_log as l')
+        $query = DB::table('audit_log as l')
             ->leftJoin('users as u', 'u.user_id', '=', 'l.changed_by')
-            ->where('l.audit_id', $audit)
+            ->where('l.audit_id', $audit);
+        $user = $request->user();
+        if (! UserDataScope::isAdmin($user) && $user->scope_level !== 'province') {
+            $query->joinSub($this->scopedRecords($user), 'visible_records', function ($join) {
+                $join->on('visible_records.source', '=', 'l.table_name')
+                    ->on('visible_records.record_id', '=', 'l.record_id');
+            });
+        }
+
+        $row = $query
             ->select([
                 'l.audit_id', 'l.table_name', 'l.record_id', 'l.action',
-                'l.changed_at', 'l.note', 'l.ip_address',
+                'l.changed_at', ...self::optionalColumns(),
                 'l.old_values', 'l.new_values',
                 'l.changed_by', 'u.full_name as changed_by_name',
             ])
@@ -155,12 +190,21 @@ class ChangeHistoryController extends Controller
     }
 
     /** How many entries each table has, for the filter chips. */
-    private function tableCounts()
+    private function tableCounts(Request $request)
     {
-        $counts = DB::table('audit_log')
-            ->select('table_name')
+        $query = DB::table('audit_log as l');
+        $user = $request->user();
+        if (! UserDataScope::isAdmin($user) && $user->scope_level !== 'province') {
+            $query->joinSub($this->scopedRecords($user), 'visible_records', function ($join) {
+                $join->on('visible_records.source', '=', 'l.table_name')
+                    ->on('visible_records.record_id', '=', 'l.record_id');
+            });
+        }
+
+        $counts = $query
+            ->select('l.table_name')
             ->selectRaw('COUNT(*) as entries')
-            ->groupBy('table_name')
+            ->groupBy('l.table_name')
             ->orderByDesc('entries')
             ->get();
 
@@ -169,5 +213,27 @@ class ChangeHistoryController extends Controller
         }
 
         return $counts;
+    }
+
+    private function scopedRecords($user)
+    {
+        $records = AssetRegister::query()
+            ->select('source')
+            ->addSelect('source_id as record_id');
+        UserDataScope::constrainPlace($records, $user, 'area_id', 'csc_id');
+
+        $segments = DB::table('segments as s')
+            ->join('csc_depots as d', 'd.csc_id', '=', 's.csc_id')
+            ->selectRaw("'segments' as source")
+            ->addSelect('s.segment_no as record_id');
+        UserDataScope::constrainPlace($segments, $user, 'd.area_id', 'd.csc_id');
+
+        $subSegments = DB::table('sub_segments as s')
+            ->join('csc_depots as d', 'd.csc_id', '=', 's.csc_id')
+            ->selectRaw("'sub_segments' as source")
+            ->addSelect('s.segment_no as record_id');
+        UserDataScope::constrainPlace($subSegments, $user, 'd.area_id', 'd.csc_id');
+
+        return $records->unionAll($segments)->unionAll($subSegments);
     }
 }

@@ -8,6 +8,10 @@ return [
         'passwords' => env('AUTH_PASSWORD_BROKER', 'users'),
     ],
 
+    'allowed_login_email' => mb_strtolower(trim(
+        (string) env('AUTH_ALLOWED_LOGIN_EMAIL', 'gayanthikamanmali2001@gmail.com')
+    )),
+
     'guards' => [
         'web' => [
             'driver' => 'session',

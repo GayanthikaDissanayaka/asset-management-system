@@ -8,6 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('users') && Schema::hasTable('roles')) {
+            return;
+        }
+
         Schema::create('assets', function (Blueprint $table) {
             $table->bigIncrements('asset_id');
             $table->string('segment_no', 30);
@@ -41,6 +45,10 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (Schema::hasTable('users') && Schema::hasTable('roles')) {
+            return;
+        }
+
         Schema::dropIfExists('assets');
     }
 };

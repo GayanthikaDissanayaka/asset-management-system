@@ -7,9 +7,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * What one CSC holds, for the summary shown after something is added.
  *
- * Read from v_asset_register, which gathers the transformer register,
- * the switchgear register and the asset register, so a transformer just
- * added appears in these totals at once.
+ * Read from the shared base-table query so a transformer just added
+ * appears in these totals at once.
  *
  * Per unit of measure, never one number: counted items and kilometres
  * are different quantities.
@@ -32,7 +31,7 @@ class PlaceHoldings
 
     public static function totals(string $cscId)
     {
-        return DB::table('v_asset_register')
+        return AssetRegister::query()
             ->where('csc_id', $cscId)
             ->select('unit_of_measure')
             ->selectRaw('COUNT(*) AS records')
@@ -44,7 +43,7 @@ class PlaceHoldings
 
     public static function categories(string $cscId)
     {
-        return DB::table('v_asset_register')
+        return AssetRegister::query()
             ->where('csc_id', $cscId)
             ->select('category_id', 'category_name', 'unit_of_measure')
             ->selectRaw('COUNT(*) AS records')

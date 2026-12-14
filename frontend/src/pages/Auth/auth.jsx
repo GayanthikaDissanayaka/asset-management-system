@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import axiosClient from '../../api/axiosClient';
+import axiosClient, { initializeCsrfCookie } from '../../api/axiosClient';
 import './auth.css';
 
 // Imported so webpack fingerprints them and hands back a real URL. A raw
@@ -160,6 +160,15 @@ const STRENGTH = [
   { label: 'Strong', color: '#2E7D57', width: '100%' },
 ];
 
+export const ROLE_HOME = {
+  ADMIN: '/admin/dashboard',
+  DRAFTSMAN: '/draftsman/dashboard',
+  ES: '/es/dashboard',
+  CE: '/ce/dashboard',
+  EE: '/ee/dashboard',
+  GUEST: '/guest/dashboard',
+};
+
 function AuthAside({ title, body, points }) {
   return (
     <aside className="auth-aside">
@@ -199,6 +208,11 @@ function reportError(err, toast, fallbackTitle) {
       'No response from the server',
       'Check that the Laravel API is running on port 8000.'
     );
+  } else if (err.response.status === 404) {
+    toast.error(
+      'Endpoint not found',
+      'The API has no route for this request. Check routes/api.php.'
+    );
   } else {
     toast.error(fallbackTitle, err.response?.data?.message || 'Please try again.');
   }
@@ -209,11 +223,14 @@ function reportError(err, toast, fallbackTitle) {
    1. WELCOME
    ===================================================================== */
 
+/* The live figures come from /public/stats. These are shown until they
+   arrive, and kept if the call fails -- a visitor who isn't signed in
+   should never see a broken hero over a failed request. */
 const STATS = [
-  { num: '17', cap: 'Consumer service centres' },
-  { num: '5', cap: 'Operational areas' },
-  { num: '1,717', cap: 'Transformers registered' },
-  { num: '39', cap: 'Asset types tracked' },
+  { key: 'csc_count', num: '17', cap: 'Consumer service centres' },
+  { key: 'area_count', num: '5', cap: 'Operational areas' },
+  { key: 'transformer_count', num: '2,186', cap: 'Transformers registered' },
+  { key: 'asset_type_count', num: '39', cap: 'Asset types tracked' },
 ];
 
 const FEATURES = [
@@ -241,6 +258,30 @@ const FEATURES = [
 
 export function Welcome() {
   const navigate = useNavigate();
+  const [stats, setStats] = useState(STATS);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    axiosClient
+      .get('/public/stats')
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        setStats(
+          STATS.map((s) => {
+            const n = Number(data[s.key]);
+            return Number.isFinite(n) ? { ...s, num: n.toLocaleString('en-US') } : s;
+          })
+        );
+      })
+      .catch(() => {
+        // Keep the fallback figures.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="welcome-page">
@@ -286,8 +327,8 @@ export function Welcome() {
         </div>
 
         <div className="welcome-stats">
-          {STATS.map((s, i) => (
-            <div key={s.cap} className={`welcome-stat`}>
+          {stats.map((s) => (
+            <div key={s.cap} className="welcome-stat">
               <span className="num">{s.num}</span>
               <span className="cap">{s.cap}</span>
             </div>
@@ -296,8 +337,8 @@ export function Welcome() {
       </section>
 
       <section className="welcome-features">
-        {FEATURES.map((f, i) => (
-          <div key={f.title} className={`welcome-feature`}>
+        {FEATURES.map((f) => (
+          <div key={f.title} className="welcome-feature">
             <div className="feature-icon" aria-hidden="true">{f.icon}</div>
             <h3>{f.title}</h3>
             <p>{f.body}</p>
@@ -323,8 +364,7 @@ export function Login() {
   const location = useLocation();
   const toast = useToasts();
 
-  const [form, setForm] = useState({ email: '', password: '' });
-  const [remember, setRemember] = useState(true);
+  const [form, setForm] = useState({ login: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -347,25 +387,18 @@ export function Login() {
     e.preventDefault();
 
     const next = {};
-    if (!form.email.trim()) next.email = 'Enter your email address.';
-    else if (!EMAIL_RE.test(form.email.trim())) next.email = 'That does not look like a valid email address.';
+    if (!form.login.trim()) next.login = 'Enter your username or email address.';
     if (!form.password) next.password = 'Enter your password.';
     setErrors(next);
     if (Object.keys(next).length) return;
 
     try {
       setSubmitting(true);
+      await initializeCsrfCookie();
       const { data } = await axiosClient.post('/auth/login', {
-        email: form.email.trim().toLowerCase(),
+        login: form.login.trim(),
         password: form.password,
       });
-
-      const token = data.token || data.accessToken;
-      if (!token) throw new Error('The server did not return a token.');
-
-      const store = remember ? localStorage : sessionStorage;
-      store.setItem('ceb_token', token);
-      if (data.user) store.setItem('ceb_user', JSON.stringify(data.user));
 
       toast.success(
         'Welcome to the CEB Asset Management System',
@@ -393,7 +426,14 @@ export function Login() {
         // without a greeting, which is not worth failing the sign-in for.
       }
 
-      setTimeout(() => navigate('/dashboard', { replace: true }), 500);
+      setTimeout(() => {
+        navigate(
+          data.user?.must_change_password
+            ? '/set-new-password'
+            : ROLE_HOME[data.user?.role] || '/login',
+          { replace: true }
+        );
+      }, 500);
     } catch (err) {
       const status = err.response?.status;
       if (status === 401 || status === 422) {
@@ -430,11 +470,11 @@ export function Login() {
 
           <form onSubmit={submit} noValidate>
             <div className="field">
-              <label htmlFor="email">Email address</label>
-              <input id="email" name="email" type="email" autoComplete="email"
-                     placeholder="name@edl.lk" value={form.email} onChange={change}
-                     className={errors.email ? 'invalid' : ''} />
-              {errors.email && <span className="field-error">{errors.email}</span>}
+              <label htmlFor="login">Username or email</label>
+              <input id="login" name="login" type="text" autoComplete="username"
+                     placeholder="Your username or email" value={form.login} onChange={change}
+                     className={errors.login ? 'invalid' : ''} />
+              {errors.login && <span className="field-error">{errors.login}</span>}
             </div>
 
             <div className="field">
@@ -453,21 +493,104 @@ export function Login() {
               {errors.password && <span className="field-error">{errors.password}</span>}
             </div>
 
-            <div className="auth-row">
-              <label>
-                <input type="checkbox" checked={remember}
-                       onChange={(e) => setRemember(e.target.checked)} />
-                Keep me signed in
-              </label>
-              <Link to="/forgot-password" className="auth-link">Forgot password?</Link>
-            </div>
-
             <SubmitButton loading={submitting} idle="Sign in" busy="Signing in" />
           </form>
 
           <p className="auth-alt">
-            Don't have an account? <Link to="/register" className="auth-link">Create one</Link>
+            <Link to="/forgot-password" className="auth-link">Forgot password?</Link>
           </p>
+          <p className="auth-alt">
+            Need an account? <Link to="/register" className="auth-link">Register</Link>
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function SetNewPassword() {
+  const navigate = useNavigate();
+  const toast = useToasts();
+  const [form, setForm] = useState({ password: '', password_confirmation: '' });
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setError('');
+
+    if (form.password !== form.password_confirmation) {
+      setError('The passwords do not match.');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      await initializeCsrfCookie();
+
+      let response;
+      try {
+        response = await axiosClient.post('/auth/change-password', form);
+      } catch (requestError) {
+        if (requestError.response?.status !== 419) throw requestError;
+
+        await initializeCsrfCookie();
+        response = await axiosClient.post('/auth/change-password', form);
+      }
+
+      const { data } = response;
+      toast.success('Password updated', data.message);
+      navigate(ROLE_HOME[data.user?.role] || '/login', { replace: true });
+    } catch (requestError) {
+      const validation = Object.values(requestError.response?.data?.errors || {})
+        .flat()
+        .find(Boolean);
+      setError(validation || requestError.response?.data?.message || 'Could not update your password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="auth-shell">
+      <ToastStack toasts={toast.toasts} onDismiss={toast.dismiss} />
+      <AuthAside
+        title="Set a new password"
+        body="Your temporary password must be replaced before you can use the system."
+        points={['At least 8 characters', 'Uppercase and lowercase letters', 'At least one number']}
+      />
+      <main className="auth-main">
+        <div className="auth-card">
+          <h1>Set New Password</h1>
+          <p className="sub">Create a password different from your temporary password.</p>
+          <form onSubmit={submit}>
+            {error && <div className="field-error" role="alert">{error}</div>}
+            <div className="field">
+              <label htmlFor="new-password">New password</label>
+              <input
+                id="new-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                value={form.password}
+                onChange={(event) => setForm({ ...form, password: event.target.value })}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="password-confirmation">Confirm new password</label>
+              <input
+                id="password-confirmation"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                value={form.password_confirmation}
+                onChange={(event) => setForm({ ...form, password_confirmation: event.target.value })}
+                required
+              />
+            </div>
+            <SubmitButton loading={submitting} idle="Set new password" busy="Saving password" />
+          </form>
         </div>
       </main>
     </div>
@@ -543,30 +666,26 @@ export function Register() {
 
     try {
       setSubmitting(true);
+      await initializeCsrfCookie();
       const { data } = await axiosClient.post('/auth/register', {
         full_name: form.fullName.trim(),
         email: form.email.trim().toLowerCase(),
         phone,
         password: form.password,
+        password_confirmation: form.confirmPassword,
         designation: form.designation.trim() || null,
         // A string: area ids are 'ARE-03'. Number() sent null, so the
         // area the person picked at sign-up was thrown away.
         area_id: form.areaId || null,
-        requested_role: form.requestedRole || null,
+        requested_role: form.requestedRole ? form.requestedRole.toUpperCase() : null,
       });
 
-      const token = data.token || data.accessToken;
-      if (token) {
-        localStorage.setItem('ceb_token', token);
-        if (data.user) localStorage.setItem('ceb_user', JSON.stringify(data.user));
-        toast.success('Request sent', data.message || 'Signing you in now.');
-        setTimeout(() => navigate('/dashboard', { replace: true }), 900);
-      } else {
-        navigate('/login', {
-          replace: true,
-          state: { message: data.message || 'Account created. Please sign in.' },
-        });
-      }
+      navigate('/login', {
+        replace: true,
+        state: {
+          message: `${data.message} Your username is ${data.username}.`,
+        },
+      });
     } catch (err) {
       const status = err.response?.status;
       const fieldErrors = err.response?.data?.errors;
@@ -575,7 +694,13 @@ export function Register() {
         setErrors({ email: 'An account with this email already exists.' });
         toast.error('Email already registered', 'Try signing in, or reset your password.');
       } else if (status === 422 && fieldErrors) {
-        setErrors(fieldErrors);
+        setErrors({
+          fullName: fieldErrors.full_name?.[0],
+          email: fieldErrors.email?.[0],
+          phone: fieldErrors.phone?.[0],
+          areaId: fieldErrors.area_id?.[0],
+          password: fieldErrors.password?.[0],
+        });
         toast.error('Check the form', 'The server rejected some of these details.');
       } else {
         reportError(err, toast, 'Could not create the account');
@@ -607,7 +732,7 @@ export function Register() {
         <div className="auth-card auth-card-wide auth-card-compact">
           <Link to="/" className="auth-back">&larr; Back to home</Link>
           <h1>Request an account</h1>
-          <p className="sub">Read-only until an administrator assigns your role.</p>
+          <p className="sub">You can view the public summary while an administrator reviews your request.</p>
 
           <form onSubmit={submit} noValidate>
 
@@ -731,13 +856,13 @@ export function Register() {
 }
 
 
-
-
 /* =====================================================================
    4. FORGOT PASSWORD
-   The success screen shows whether or not the email exists. Saying "no
-   such account" would let anyone test which addresses are registered.
-   The API must behave the same way and always return 200.
+
+   The privacy rule ("never reveal whether an email exists") belongs in
+   the API: it should always answer 200 with the same message. The page
+   only shows the "Check your email" screen when the request really
+   succeeded. A 404 or 500 now shows an error instead of a false success.
    ===================================================================== */
 
 export function ForgotPassword() {
@@ -759,18 +884,27 @@ export function ForgotPassword() {
     try {
       setSubmitting(true);
       setError('');
+
+      // The email goes in the JSON body, so a "+" in gives+n@... is preserved.
       await axiosClient.post('/auth/forgot-password', {
         email: email.trim().toLowerCase(),
       });
+
       setSent(true);
-      toast.success('Email sent', 'Check your inbox for the reset link.');
+      toast.success('Request received', 'If that account exists, a reset link is on its way.');
     } catch (err) {
-      // A 404 would leak which emails are registered, so only real server
-      // failures are surfaced.
-      if (err.response && err.response.status < 500) {
-        setSent(true);
-        toast.success('Email sent', 'Check your inbox for the reset link.');
+      const status = err.response?.status;
+
+      if (status === 422) {
+        setError(
+          err.response?.data?.errors?.email?.[0] ||
+          err.response?.data?.message ||
+          'That does not look like a valid email address.'
+        );
+      } else if (status === 429) {
+        toast.warning('Too many requests', 'Please wait a minute and try again.');
       } else {
+        // 404 (route missing), 500 (mail or server failure), network errors.
         reportError(err, toast, 'Could not send the reset link');
       }
     } finally {
@@ -849,13 +983,21 @@ export function ForgotPassword() {
 
 /* =====================================================================
    5. RESET PASSWORD
-   Reached from the emailed link: /reset-password?token=abc123
+   Reached from the emailed link:
+       /reset-password?token=abc123&email=name%40edl.lk
+
+   Laravel's Password::reset() needs email, token, password and
+   password_confirmation, so all four are sent.
    ===================================================================== */
 
 export function ResetPassword() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
+  // An unencoded "+" in a query string arrives as a space, so gives+n@...
+  // would become "gives n@...". Emails cannot contain spaces, so putting the
+  // "+" back is safe.
+  const email = (searchParams.get('email') || '').replace(/ /g, '+');
   const toast = useToasts();
 
   const [form, setForm] = useState({ password: '', confirmPassword: '' });
@@ -882,7 +1024,12 @@ export function ResetPassword() {
 
     try {
       setSubmitting(true);
-      await axiosClient.post('/auth/reset-password', { token, password: form.password });
+      await axiosClient.post('/auth/reset-password', {
+        token,
+        email: email.trim().toLowerCase(),
+        password: form.password,
+        password_confirmation: form.confirmPassword,
+      });
       navigate('/login', {
         replace: true,
         state: { message: 'Password updated. Please sign in.' },
@@ -891,6 +1038,11 @@ export function ResetPassword() {
       const status = err.response?.status;
       if (status === 400 || status === 410) {
         toast.error('Link expired', 'This reset link has expired or has already been used.');
+      } else if (status === 422) {
+        toast.error(
+          'Could not reset the password',
+          err.response?.data?.message || 'The server rejected these details.'
+        );
       } else {
         reportError(err, toast, 'Could not reset the password');
       }
@@ -899,19 +1051,19 @@ export function ResetPassword() {
     }
   };
 
-  // Some email clients truncate long links.
-  if (!token) {
+  // Some email clients truncate long links, dropping the token or the email.
+  if (!token || !email) {
     return (
       <div className="auth-shell">
         <AuthAside
           title="Reset link problem"
-          body="The link is missing its token. Request a fresh one."
+          body="The link is missing information. Request a fresh one."
           points={['Open the link directly from the email', 'Avoid copying it by hand']}
         />
         <main className="auth-main">
           <div className="auth-card">
             <h1>Invalid reset link</h1>
-            <p className="sub">This link has no reset token.</p>
+            <p className="sub">This link is incomplete.</p>
             <div className="alert alert-error">
               Request a new link and open it directly from the email rather than
               copying it by hand.

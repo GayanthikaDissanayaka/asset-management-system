@@ -3,7 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Support\NetworkQueries;
 use App\Support\PlaceResolver;
+use App\Support\SegmentGis;
+use App\Support\UserDataScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -24,6 +28,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * than hard-coded. Add a conductor to the catalogue and the next template
  * download has a column for it, and the importer accepts it, with no code
  * change here.
+ *
+ * Reporting numbers come from App\Support\NetworkQueries, which reads the
+ * base tables directly. There are no database views behind this class.
  */
 class SpreadsheetController extends Controller
 {
@@ -40,7 +47,7 @@ class SpreadsheetController extends Controller
             'view' => ['nullable', 'string', 'in:areas,cscs,feeders,segments,assets,asset-by-csc,asset-types,assets-used,assets-used-by-csc'],
         ]);
 
-        $book = $this->buildExportBook($validated['view'] ?? null);
+        $book = $this->buildExportBook($validated['view'] ?? null, $request->user());
 
         $name = 'uva-network-register-' . now()->format('Y-m-d') . '.xlsx';
 
@@ -52,26 +59,26 @@ class SpreadsheetController extends Controller
      * from. Named once here so the download, the ?view= form and the
      * saved-report endpoint all offer exactly the same list.
      */
-    private function exportSheets(): array
+    private function exportSheets(User $user): array
     {
         return [
-            'areas'        => ['Areas', fn () => $this->rowsFrom('v_line_length_by_area', 'total_km')],
-            'cscs'         => ['CSCs', fn () => $this->rowsFrom('v_line_length_by_csc', 'total_km')],
-            'feeders'      => ['Feeders', fn () => $this->rowsFrom('v_line_length_by_feeder', 'total_km')],
-            'segments'     => ['Segments', fn () => $this->segmentRows()],
-            'assets'       => ['Assets', fn () => $this->rowsFrom('v_asset_totals', 'total_quantity')],
-            'asset-by-csc' => ['Assets by CSC', fn () => $this->rowsFrom('v_asset_by_csc', 'total_quantity')],
+            'areas'        => ['Areas', fn () => $this->rowsFrom(NetworkQueries::lineLengthByArea($user), 'total_km')],
+            'cscs'         => ['CSCs', fn () => $this->rowsFrom(NetworkQueries::lineLengthByCsc($user), 'total_km')],
+            'feeders'      => ['Feeders', fn () => $this->rowsFrom(NetworkQueries::lineLengthByFeeder($user), 'total_km')],
+            'segments'     => ['Segments', fn () => $this->segmentRows($user)],
+            'assets'       => ['Assets', fn () => $this->rowsFrom(NetworkQueries::assetTotals($user), 'total_quantity')],
+            'asset-by-csc' => ['Assets by CSC', fn () => $this->rowsFrom(NetworkQueries::assetByCsc($user), 'total_quantity')],
 
             // The full catalogue from asset_categories and asset_types,
             // so types holding nothing are in the file too.
-            'asset-types'  => ['Asset types', fn () => $this->assetTypeRows()],
+            'asset-types'  => ['Asset types', fn () => $this->assetTypeRows($user)],
 
             /* The usage log. This is history, not current state: what was
                entered, where it went, when, and by whom. `assets` can
                only say what a place has now, because a corrected
                quantity overwrites the one it corrected. */
-            'assets-used'        => ['Assets used', fn () => $this->usedRows()],
-            'assets-used-by-csc' => ['Used by CSC', fn () => $this->rowsFrom('v_assets_used_by_csc', 'total_quantity')],
+            'assets-used'        => ['Assets used', fn () => $this->usedRows($user)],
+            'assets-used-by-csc' => ['Used by CSC', fn () => $this->rowsFrom(NetworkQueries::assetsUsedByCsc($user), 'total_quantity')],
         ];
     }
 
@@ -84,9 +91,9 @@ class SpreadsheetController extends Controller
      * look right on their own and only disagree when somebody compares
      * them months later.
      */
-    private function buildExportBook(?string $view = null): Spreadsheet
+    private function buildExportBook(?string $view, User $user): Spreadsheet
     {
-        $sheets = $this->exportSheets();
+        $sheets = $this->exportSheets($user);
 
         if (! empty($view)) {
             $sheets = [$view => $sheets[$view]];
@@ -118,21 +125,21 @@ class SpreadsheetController extends Controller
      * The raw sheets follow the report, so anyone who wants to pivot the
      * numbers themselves has them in the same file.
      */
-    public function report(): StreamedResponse
+    public function report(Request $request): StreamedResponse
     {
         return $this->download(
-            $this->buildReportBook(),
+            $this->buildReportBook($request->user()),
             'uva-network-asset-report-' . now()->format('Y-m-d') . '.xlsx'
         );
     }
 
     /** The written report workbook. Shared by download and save. */
-    private function buildReportBook(): Spreadsheet
+    private function buildReportBook(User $user): Spreadsheet
     {
         $book = new Spreadsheet();
         $book->removeSheetByIndex(0);
 
-        $data = $this->gatherReportData();
+        $data = $this->gatherReportData($user);
 
         $this->buildProvinceSheet($book, $data);
         $this->buildAreaSheet($book, $data);
@@ -140,18 +147,18 @@ class SpreadsheetController extends Controller
 
         // The underlying tables, after the narrative.
         foreach ([
-            'Data · Areas'       => fn () => $this->rowsFrom('v_line_length_by_area', 'total_km'),
-            'Data · CSCs'        => fn () => $this->rowsFrom('v_line_length_by_csc', 'total_km'),
-            'Data · Feeders'     => fn () => $this->rowsFrom('v_line_length_by_feeder', 'total_km'),
-            'Data · Segments'    => fn () => $this->segmentRows(),
-            'Data · Assets'      => fn () => $this->rowsFrom('v_asset_totals', 'total_quantity'),
-            'Data · Asset types' => fn () => $this->assetTypeRows(),
+            'Data · Areas'       => fn () => $this->rowsFrom(NetworkQueries::lineLengthByArea($user), 'total_km'),
+            'Data · CSCs'        => fn () => $this->rowsFrom(NetworkQueries::lineLengthByCsc($user), 'total_km'),
+            'Data · Feeders'     => fn () => $this->rowsFrom(NetworkQueries::lineLengthByFeeder($user), 'total_km'),
+            'Data · Segments'    => fn () => $this->segmentRows($user),
+            'Data · Assets'      => fn () => $this->rowsFrom(NetworkQueries::assetTotals($user), 'total_quantity'),
+            'Data · Asset types' => fn () => $this->assetTypeRows($user),
 
             /* The usage log, as its own sheets. It answers a question
                none of the sheets above can: not what is held now, but
                what was entered, when, and by whom. */
-            'Data · Assets used'  => fn () => $this->usedRows(),
-            'Data · Used by CSC'  => fn () => $this->rowsFrom('v_assets_used_by_csc', 'total_quantity'),
+            'Data · Assets used'  => fn () => $this->usedRows($user),
+            'Data · Used by CSC'  => fn () => $this->rowsFrom(NetworkQueries::assetsUsedByCsc($user), 'total_quantity'),
         ] as $title => $loader) {
             $sheet = $book->createSheet();
             $sheet->setTitle($title);
@@ -177,23 +184,14 @@ class SpreadsheetController extends Controller
         $sheet->setTitle('Segments');
 
         $headers = array_merge(
-            ['segment_code', 'csc_code', 'area', 'length_km', 'feeder_code', 'voltage_level', 'remarks'],
+            ['segment_code', 'csc_code', 'area', 'length_km', 'gis_length_km', 'feeder_code', 'voltage_level', 'remarks'],
             $this->assetColumnHeaders()
         );
 
         $sheet->fromArray($headers, null, 'A1');
 
-        /* Worked examples: a segment split over two CSCs, and a row
-           naming its CSC the way people actually write it, to show that
-           the code is not required. */
-        $sheet->fromArray([
-            ['BDSM900', 'BDL-CSC01', 'Badulla', 6.400, '', '33kV', 'example — delete this row'],
-            ['BDSM900', 'MAH-CSC02', '', 3.850, '', '33kV', 'same segment, the part inside the next CSC'],
-            ['BDSM901', 'Hali Ela', '', 2.100, '', '33kV', 'a name works too — so does a known alias'],
-        ], null, 'A2');
-
         $this->styleHeader($sheet, count($headers));
-        $sheet->freezePane('E2');
+        $sheet->freezePane('F2');
 
         /* CSV holds one sheet, so the notes and code list are dropped and
            only the fillable grid is returned. Worth offering, because a
@@ -214,8 +212,12 @@ class SpreadsheetController extends Controller
             ['Those portions are what area totals add up, so each area is'],
             ['credited only with the line inside it.'],
             [''],
-            ['length_km is the length in THAT row\'s CSC, not the whole segment.'],
+            ['length_km is the P&E length in THAT row\'s CSC, not the whole segment.'],
             ['The whole length is worked out by adding the rows up.'],
+            [''],
+            ['gis_length_km is optional: the GIS length of the WHOLE segment,'],
+            ['in km, up to 3 decimals. Give it once, on any one row of the'],
+            ['segment, or leave it blank if it is not known yet.'],
             [''],
             ['Asset columns are quantities on the segment. The unit is in the'],
             ['column heading. Leave blank where there are none. When a segment'],
@@ -258,7 +260,12 @@ class SpreadsheetController extends Controller
             'Also accepted as', 'Feeder codes for this CSC',
         ]];
 
+        $cscQuery = DB::table('csc_depots as d')
+            ->join('areas as a', 'a.area_id', '=', 'd.area_id');
+        UserDataScope::constrainPlace($cscQuery, $request->user(), 'a.area_id', 'd.csc_id');
+        $cscIds = (clone $cscQuery)->select('d.csc_id');
         $feedersByCsc = DB::table('feeders')
+            ->whereIn('origin_csc_id', $cscIds)
             ->select('origin_csc_id', 'feeder_code')
             ->get()
             ->groupBy('origin_csc_id');
@@ -268,8 +275,7 @@ class SpreadsheetController extends Controller
         $resolver = new PlaceResolver();
 
         foreach (
-            DB::table('csc_depots as d')
-                ->join('areas as a', 'a.area_id', '=', 'd.area_id')
+            (clone $cscQuery)
                 ->select('d.csc_id', 'd.csc_code', 'd.csc_name', 'a.area_name')
                 ->orderBy('a.area_name')->orderBy('d.csc_name')->get() as $csc
         ) {
@@ -298,20 +304,28 @@ class SpreadsheetController extends Controller
     /* ======================== REPORT CONSTRUCTION ===================== */
 
     /** Every query the report needs, in one place, keyed for lookup. */
-    private function gatherReportData(): array
+    private function gatherReportData(User $user): array
     {
-        $assetRows = DB::table('v_asset_by_csc')->get();
+        $assetRows = NetworkQueries::assetByCsc($user)->get();
+        $cscs = DB::table('csc_depots')->select('csc_id');
+        UserDataScope::constrainCsc($cscs, $user);
+        $feeders = DB::table('feeders')->whereIn('origin_csc_id', $cscs);
+        $segments = DB::table('segments as s')
+            ->join('csc_depots as d', 'd.csc_id', '=', 's.csc_id')
+            ->where('s.status', 'ACTIVE');
+        UserDataScope::constrainPlace($segments, $user, 'd.area_id', 'd.csc_id');
 
         return [
-            'areas'      => DB::table('v_line_length_by_area')->orderBy('area_name')->get(),
-            'cscs'       => DB::table('v_line_length_by_csc')->orderBy('area_name')->orderBy('csc_name')->get(),
-            'txByArea'   => DB::table('v_transformer_totals_by_area')->get()->keyBy('area_id'),
-            'txByCsc'    => DB::table('v_transformer_totals_by_csc')->get()->keyBy('csc_id'),
-            'assetTotal' => DB::table('v_asset_totals')
+            'areas'      => NetworkQueries::lineLengthByArea($user)->orderBy('area_name')->get(),
+            'cscs'       => NetworkQueries::lineLengthByCsc($user)->orderBy('area_name')->orderBy('csc_name')->get(),
+            'txByArea'   => NetworkQueries::transformerTotalsByArea($user)->get()->keyBy('area_id'),
+            'txByCsc'    => NetworkQueries::transformerTotalsByCsc($user)->get()->keyBy('csc_id'),
+            'assetTotal' => NetworkQueries::assetTotals($user)
                 ->orderBy('category_name')->orderBy('type_name')->get(),
             'assetByCsc'  => $assetRows->groupBy('csc_id'),
             'assetByArea' => $this->rollUpAssets($assetRows, 'area_id'),
-            'feederCount' => DB::table('feeders')->count(),
+            'feederCount' => $feeders->count(),
+            'segments' => $segments->count(),
         ];
     }
 
@@ -354,8 +368,8 @@ class SpreadsheetController extends Controller
         );
 
         $totalKm  = $data['areas']->sum('total_km');
-        $segments = DB::table('segment_register')->where('status', 'ACTIVE')->count();
-        $tx       = $data['txByArea']->sum('transformer_units');
+        $segments = $data['segments'];
+        $tx       = $data['txByArea']->sum('transformer_records');
         $kva      = $data['txByArea']->sum('installed_kva');
 
         $row = $this->sectionHeading($sheet, $row, 'Province at a glance');
@@ -364,7 +378,12 @@ class SpreadsheetController extends Controller
             ['Consumer service centres', $data['cscs']->count(),           '0'],
             ['Feeders',                  $data['feederCount'],             '0'],
             ['Segments recorded',        $segments,                        '#,##0'],
-            ['Total line length (km)',   $totalKm,                         '#,##0.000'],
+            ['Total P&E length (km)',    $totalKm,                         '#,##0.000'],
+            ...$this->gisFacts(
+                $data['areas']->sum('gis_km'),
+                (int) $data['areas']->sum('gis_segment_count'),
+                (int) $data['areas']->sum('segment_count')
+            ),
             ['Transformers',             $tx,                              '#,##0'],
             ['Installed capacity (kVA)', $kva,                             '#,##0'],
         ]);
@@ -384,8 +403,7 @@ class SpreadsheetController extends Controller
         $row = $this->reportHeading(
             $sheet,
             'Assets by area',
-            'Line length here is the share inside each area, so a segment '
-            . 'crossing a boundary is counted once in each, for its own part only.'
+            'Each segment length is recorded once under its owning CSC.'
         );
 
         foreach ($data['areas'] as $area) {
@@ -402,8 +420,9 @@ class SpreadsheetController extends Controller
                 ['Segments',                 $area->segment_count,           '#,##0'],
                 ['Crossing a CSC boundary',  $area->crossing_count,          '0'],
                 ['Feeders',                  $area->feeder_count,            '0'],
-                ['Line length (km)',         $area->total_km,                '#,##0.000'],
-                ['Transformers',             $tx->transformer_units ?? 0,    '#,##0'],
+                ['P&E length (km)',          $area->total_km,                '#,##0.000'],
+                ...$this->gisFacts($area->gis_km, (int) $area->gis_segment_count, (int) $area->segment_count),
+                ['Transformers',             $tx->transformer_records ?? 0,  '#,##0'],
                 ['Installed capacity (kVA)', $tx->installed_kva ?? 0,        '#,##0'],
             ]);
 
@@ -438,9 +457,10 @@ class SpreadsheetController extends Controller
             $row = $this->factRows($sheet, $row, [
                 ['Segments',                 $csc->segment_count,            '#,##0'],
                 ['Crossing a CSC boundary',  $csc->crossing_count,           '0'],
-                ['Line length (km)',         $csc->total_km,                 '#,##0.000'],
+                ['P&E length (km)',          $csc->total_km,                 '#,##0.000'],
+                ...$this->gisFacts($csc->gis_km, (int) $csc->gis_segment_count, (int) $csc->segment_count),
                 ['Longest segment (km)',     $csc->longest_km,               '#,##0.000'],
-                ['Transformers',             $tx->transformer_units ?? 0,    '#,##0'],
+                ['Transformers',             $tx->transformer_records ?? 0,  '#,##0'],
                 ['Installed capacity (kVA)', $tx->installed_kva ?? 0,        '#,##0'],
             ]);
 
@@ -487,12 +507,32 @@ class SpreadsheetController extends Controller
         return $row + 1;
     }
 
-    /** Label in column A, figure in column B, one pair per row. */
+    /**
+     * GIS length as report facts. "–" rather than 0 where no segment has
+     * one, and the coverage spelled out, because a GIS total over a few
+     * segments is not comparable with the P&E total over all of them.
+     */
+    private function gisFacts($gisKm, int $withGis, int $segments): array
+    {
+        return [
+            ['GIS length (km)', $withGis > 0 ? (float) $gisKm : null, '#,##0.000'],
+            ['Segments with a GIS length', number_format($withGis) . ' of ' . number_format($segments), '@'],
+        ];
+    }
+
+    /**
+     * Label in column A, figure in column B, one pair per row. A null
+     * figure is written as "–" (nothing recorded), not as 0; text is
+     * written as it is.
+     */
     private function factRows($sheet, int $row, array $facts): int
     {
         foreach ($facts as [$label, $value, $format]) {
             $sheet->setCellValue("A{$row}", $label);
-            $sheet->setCellValue("B{$row}", $value === null ? 0 : (float) $value);
+            $sheet->setCellValue(
+                "B{$row}",
+                $value === null ? '–' : (is_string($value) ? $value : (float) $value)
+            );
             $sheet->getStyle("B{$row}")->getNumberFormat()->setFormatCode($format);
             $sheet->getStyle("B{$row}")->getFont()->setBold(true);
             $sheet->getStyle("A{$row}")->getFont()->getColor()->setARGB('FF52514E');
@@ -564,39 +604,58 @@ class SpreadsheetController extends Controller
 
     /* ============================= HELPERS ============================ */
 
-    private function rowsFrom(string $view, string $orderBy): array
+    /**
+     * Rows of a reporting query, largest first.
+     *
+     * Takes a query builder from NetworkQueries (which reads the base
+     * tables) rather than the name of a database view.
+     */
+    private function rowsFrom($query, string $orderBy): array
     {
-        return DB::table($view)->orderByDesc($orderBy)->get()
+        return $query->orderByDesc($orderBy)->get()
             ->map(fn ($r) => (array) $r)->all();
     }
 
-    private function segmentRows(): array
+    private function segmentRows(User $user): array
     {
-        $portions = DB::table('segment_csc as sc')
-            ->join('csc_depots as d', 'd.csc_id', '=', 'sc.csc_id')
-            ->select('sc.segment_register_id', 'd.csc_code', 'sc.length_km')
-            ->get()
-            ->groupBy('segment_register_id');
+        $visibleCscs = DB::table('csc_depots as d')
+            ->join('areas as a', 'a.area_id', '=', 'd.area_id');
+        UserDataScope::constrainPlace($visibleCscs, $user, 'a.area_id', 'd.csc_id');
+        $visibleCscs = $visibleCscs->get(['d.csc_id', 'd.csc_code'])
+            ->flatMap(fn ($csc) => [
+                (string) $csc->csc_id => $csc->csc_code,
+                (string) $csc->csc_code => $csc->csc_code,
+            ]);
 
-        return DB::table('segment_register as sr')
-            ->join('csc_depots as d', 'd.csc_id', '=', 'sr.csc_id')
+        $query = DB::table('segments as s')
+            ->join('csc_depots as d', 'd.csc_id', '=', 's.csc_id')
             ->join('areas as a', 'a.area_id', '=', 'd.area_id')
-            ->leftJoin('feeders as f', 'f.feeder_id', '=', 'sr.feeder_id')
+            ->leftJoin('feeders as f', 'f.feeder_id', '=', 's.feeder_id');
+        UserDataScope::constrainPlace($query, $user, 'a.area_id', 'd.csc_id');
+
+        return $query
             ->select([
-                'sr.segment_code', 'd.csc_code', 'd.csc_name', 'a.area_name',
-                'f.feeder_code', 'sr.voltage_level', 'sr.length_km',
-                'sr.status', 'sr.source_file', 'sr.remarks', 'sr.segment_register_id',
+                's.segment_code', 'd.csc_code', 'd.csc_name', 'a.area_name',
+                'f.feeder_code', 's.voltage_level', 's.length_km', SegmentGis::column('s'),
+                's.status', 's.source_file', 's.remarks', 's.segment_no as segment_register_id',
+                's.also_in_cscs',
             ])
-            ->orderByDesc('sr.segment_register_id')
+            ->orderByDesc('s.created_at')
             ->get()
-            ->map(function ($r) use ($portions) {
-                $parts = $portions->get($r->segment_register_id, collect());
+            ->map(function ($r) use ($visibleCscs) {
                 $row = (array) $r;
                 unset($row['segment_register_id']);
-                $row['crosses_cscs'] = $parts->count() ?: 1;
-                $row['csc_split'] = $parts
-                    ->map(fn ($p) => "{$p->csc_code}: {$p->length_km}")
+                $other = collect(explode(',', (string) $row['also_in_cscs']))
+                    ->map(fn ($code) => trim($code))
+                    ->filter()
+                    ->map(fn ($code) => $visibleCscs[$code] ?? null)
+                    ->filter()
+                    ->unique();
+                $row['crosses_cscs'] = $other->count() + 1;
+                $row['csc_split'] = collect(["{$row['csc_code']}: {$row['length_km']}"])
+                    ->concat($other)
                     ->implode(' | ');
+                unset($row['also_in_cscs']);
                 return $row;
             })
             ->all();
@@ -629,9 +688,10 @@ class SpreadsheetController extends Controller
      * in the editor's file tree beside everything else and can be opened,
      * mailed or committed without going hunting for it.
      */
-    private function reportsPath(string $file = ''): string
+    private function reportsPath(User $user, string $file = ''): string
     {
-        $dir = realpath(base_path('..')) . DIRECTORY_SEPARATOR . 'reports';
+        $dir = realpath(base_path('..')) . DIRECTORY_SEPARATOR . 'reports'
+            . DIRECTORY_SEPARATOR . rawurlencode($user->user_id);
 
         if (! is_dir($dir)) {
             mkdir($dir, 0755, true);
@@ -661,12 +721,13 @@ class SpreadsheetController extends Controller
         ]);
 
         $view = $validated['view'] ?? 'report';
+        $user = $request->user();
 
         // Rebuilt through the same code paths the downloads use, so a
         // saved file and a downloaded one can never differ.
         $book = $view === 'report'
-            ? $this->buildReportBook()
-            : $this->buildExportBook($view);
+            ? $this->buildReportBook($user)
+            : $this->buildExportBook($view, $user);
 
         $label = trim($validated['label'] ?? '');
         $slug  = $label !== ''
@@ -680,26 +741,22 @@ class SpreadsheetController extends Controller
             trim($slug, '-') === '' ? '' : $slug
         );
 
-        $path = $this->reportsPath($name);
+        $path = $this->reportsPath($user, $name);
 
         (new Xlsx($book))->save($path);
 
         return response()->json([
-            'message'  => "Saved to reports/{$name}",
+            'message'  => "Saved privately in your reports folder as {$name}.",
             'file'     => $name,
             'bytes'    => filesize($path),
             'saved_at' => now()->toDateTimeString(),
-
-            // The full path, because the point of saving into the
-            // project is being able to go and open it.
-            'path'     => $path,
         ], 201);
     }
 
     /** Everything written to reports/, newest first. */
-    public function savedReports()
+    public function savedReports(Request $request)
     {
-        $dir = $this->reportsPath();
+        $dir = $this->reportsPath($request->user());
 
         $files = collect(glob($dir . DIRECTORY_SEPARATOR . '*.xlsx') ?: [])
             ->map(fn ($p) => [
@@ -713,7 +770,7 @@ class SpreadsheetController extends Controller
             ->map(fn ($f) => collect($f)->except('stamp')->all());
 
         return response()->json([
-            'folder' => $dir,
+            'folder' => 'your private reports folder',
             'count'  => $files->count(),
             'files'  => $files,
         ]);
@@ -732,7 +789,7 @@ class SpreadsheetController extends Controller
             'file' => ['required', 'string', 'max:200'],
         ]);
 
-        $dir   = $this->reportsPath();
+        $dir   = $this->reportsPath($request->user());
         $known = collect(glob($dir . DIRECTORY_SEPARATOR . '*.xlsx') ?: [])
             ->keyBy(fn ($p) => basename($p));
 
@@ -747,19 +804,10 @@ class SpreadsheetController extends Controller
         return response()->download($path);
     }
 
-    /**
-     * The usage log in readable order: newest first, because the reason
-     * to open it is usually "what went out recently".
-     */
-    private function usedRows(): array
+    /** Current asset holdings in a recent-first order; no history table exists. */
+    private function usedRows(User $user): array
     {
-        return DB::table('v_assets_used')
-            ->select([
-                'recorded_at', 'used_on', 'category_name', 'type_name',
-                'quantity', 'unit_of_measure', 'condition_status',
-                'csc_code', 'csc_name', 'area_name', 'province_name',
-                'used_for', 'recorded_by_name', 'batch_ref',
-            ])
+        return NetworkQueries::assetsUsed($user)
             ->orderByDesc('recorded_at')
             ->orderByDesc('asset_usage_id')
             ->get()
@@ -774,9 +822,9 @@ class SpreadsheetController extends Controller
      * holdings, so a type with nothing recorded still appears -- that a
      * type has no records is itself worth seeing in a report.
      */
-    private function assetTypeRows(): array
+    private function assetTypeRows(User $user): array
     {
-        $held = DB::table('v_asset_register')
+        $held = NetworkQueries::assetRegister($user)
             ->select('asset_type_id')
             ->selectRaw('COUNT(*) AS records')
             ->selectRaw('SUM(quantity) AS quantity')
@@ -813,6 +861,18 @@ class SpreadsheetController extends Controller
     }
 
 
+    /**
+     * Column keys whose heading in a workbook differs from the key: the
+     * length is the P&E length, and the GIS figures say what they cover.
+     */
+    private const HEADINGS = [
+        'total_km'          => 'pe_length_km',
+        'length_km'         => 'pe_length_km',
+        'gis_km'            => 'gis_length_km',
+        'gis_segment_count' => 'segments_with_gis_length',
+        'gis_pe_km'         => 'pe_length_km_of_those_segments',
+    ];
+
     private function writeTable($sheet, array $rows): void
     {
         if (empty($rows)) {
@@ -820,7 +880,7 @@ class SpreadsheetController extends Controller
             return;
         }
 
-        $headers = array_keys($rows[0]);
+        $headers = array_map(fn ($key) => self::HEADINGS[$key] ?? $key, array_keys($rows[0]));
         $sheet->fromArray($headers, null, 'A1');
         $sheet->fromArray(array_map('array_values', $rows), null, 'A2');
 

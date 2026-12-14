@@ -1,117 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import axiosClient from '../../api/axiosClient';
-import DataTable from '../Dashboard/Components/DataTable';
-import { num, formatNumber } from '../Dashboard/Components/data';
-import { useCurrentUser, canWriteNetwork } from '../Dashboard/Components/session';
-import { downloadFromApi } from '../Dashboard/Components/fileTransfer';
-import NotificationBell from '../Dashboard/Components/NotificationBell';
+import DataTable from '../../components/Components/DataTable';
+import { num, formatNumber } from '../../components/Components/data';
+import { useCurrentUser, canWriteNetwork } from '../../components/Components/session';
+import GlobalSearch from '../../components/Components/GlobalSearch';
 
-import TransformerLookup from './TransformerLookup';
-import TransformerDialog from './TransformerDialog';
-import CategoryTable from './CategoryTable';
+import TransformerDialog from '../Transformers/TransformerDialog';
+import ConductorSummary from '../Reports/ConductorSummary';
 import AddAssetsDialog from './AddAssetsDialog';
 
 import edlMark from '../Auth/edl-mark.png';
 
 import '../Dashboard/Dashbord.css';
 import './assets.css';
-
-const VIEWS = [
-  { key: 'types', label: 'Asset types' },
-  { key: 'places', label: 'By place' },
-  { key: 'all', label: 'All assets' },
-  { key: 'records', label: 'Records' },
-];
-
-const ALL_COLUMNS = [
-  {
-    key: 'type_name',
-    label: 'Asset type',
-    render: (r) => (
-      <>
-        <span className="depot-name">{r.type_name}</span>
-        <span className="depot-code">{r.type_code}</span>
-      </>
-    ),
-  },
-  { key: 'category_name', label: 'Main asset' },
-  {
-    
-    key: 'quantity',
-    label: 'Quantity held',
-    numeric: true,
-    render: (r) => (
-      <>
-        {formatNumber(r.quantity, r.unit_of_measure === 'km' ? 3 : 0)}{' '}
-        <em className="ax-unit">{r.unit_of_measure}</em>
-      </>
-    ),
-  },
-  { key: 'records', label: 'Records', numeric: true, total: 'sum' },
-  { key: 'csc_count', label: 'CSCs', numeric: true },
-  { key: 'area_count', label: 'Areas', numeric: true },
-];
-
-/* One row per individual record. Both registers land here, so the source
-   is shown under the code rather than left for the reader to infer. */
-const RECORD_COLUMNS = [
-  {
-    key: 'asset_code',
-    label: 'Asset',
-    render: (r) => (
-      <>
-        <span className="depot-name">{r.asset_code || '—'}</span>
-        <span className="depot-code">{r.source}</span>
-      </>
-    ),
-  },
-  { key: 'type_name', label: 'Type' },
-  { key: 'category_name', label: 'Main asset' },
-  {
-    key: 'quantity',
-    label: 'Quantity',
-    numeric: true,
-    render: (r) => (
-      <>
-        {formatNumber(r.quantity, r.unit_of_measure === 'km' ? 3 : 0)}{' '}
-        <em className="ax-unit">{r.unit_of_measure}</em>
-      </>
-    ),
-  },
-  {
-    key: 'csc_name',
-    label: 'Where',
-    render: (r) => (
-      <>
-        <span className="depot-name">{r.csc_name}</span>
-        <span className="depot-code">{r.area_name}</span>
-      </>
-    ),
-  },
-  {
-    key: 'attached_ref',
-    label: 'Attached to',
-    render: (r) => (
-      <>
-        {r.attached_ref || '—'}
-        <span className="depot-code">{r.attached_to}</span>
-      </>
-    ),
-  },
-  {
-    key: 'condition_status',
-    label: 'Condition',
-    render: (r) => (r.condition_status === 'UNKNOWN' ? '—' : r.condition_status),
-  },
-];
-
-const PLACE_LEVELS = [
-  { key: 'province', label: 'Province' },
-  { key: 'area', label: 'Area' },
-  { key: 'csc', label: 'CSC' },
-];
 
 /*
  * The headline figures, and the table behind each.
@@ -127,8 +30,6 @@ const TOTAL_TILES = [
     kind: 'records',
     label: 'Asset records',
     accent: 'accent-1',
-    view: 'records',
-    title: 'Every individual record, row by row',
     value: (s) => formatNumber(s?.records),
     hint: (s, filtered) =>
       filtered ? 'Matching the filters' : 'Across the whole province',
@@ -137,8 +38,6 @@ const TOTAL_TILES = [
     kind: 'counted',
     label: 'Counted items',
     accent: 'accent-2',
-    view: 'all',
-    title: 'Every asset type, and what is held against each',
     value: (s) => (
       <>
         {formatNumber(s?.counted_units)} <em className="ax-unit">nos</em>
@@ -150,8 +49,6 @@ const TOTAL_TILES = [
     kind: 'line',
     label: 'Line recorded',
     accent: 'accent-3',
-    view: 'places',
-    title: 'Line and counted items, place by place',
     value: (s) => (
       <>
         {formatNumber(s?.line_km, 3)} <em className="ax-unit">km</em>
@@ -163,8 +60,6 @@ const TOTAL_TILES = [
     kind: 'transformers',
     label: 'Transformers',
     accent: 'accent-4',
-    view: 'types',
-    title: 'The main assets, opening into their types',
     value: (s) => formatNumber(s?.transformers),
     hint: (s) => `${formatNumber(s?.switchgear)} switchgear beside them`,
   },
@@ -172,8 +67,6 @@ const TOTAL_TILES = [
     kind: 'spread',
     label: 'Spread',
     accent: 'accent-5',
-    view: 'places',
-    title: 'Province, area and CSC totals',
     value: (s) => (
       <>
         {formatNumber(s?.csc_count)} <em className="ax-unit">CSCs</em>
@@ -186,99 +79,1176 @@ const TOTAL_TILES = [
   },
 ];
 
+const RECORD_DETAIL_COLUMNS = [
+  { key: 'asset_code', label: 'Asset' },
+  { key: 'type_name', label: 'Type' },
+  { key: 'category_name', label: 'Main asset' },
+  {
+    key: 'quantity',
+    label: 'Quantity',
+    numeric: true,
+    render: (row) => (
+      <>
+        {formatNumber(row.quantity, row.unit_of_measure === 'km' ? 3 : 0)}{' '}
+        <em className="ax-unit">{row.unit_of_measure}</em>
+      </>
+    ),
+  },
+  { key: 'csc_name', label: 'CSC' },
+  { key: 'source', label: 'Source' },
+  { key: 'recorded_at', label: 'Recorded' },
+];
+
+const COUNTED_DETAIL_COLUMNS = [
+  { key: 'category_name', label: 'Component' },
+  { key: 'quantity', label: 'Items', numeric: true, total: 'sum' },
+  { key: 'records', label: 'Records', numeric: true, total: 'sum' },
+];
+
+const SPREAD_DETAIL_COLUMNS = [
+  { key: 'group_name', label: 'CSC' },
+  { key: 'group_code', label: 'Code' },
+  { key: 'records', label: 'Records', numeric: true, total: 'sum' },
+  { key: 'type_count', label: 'Types', numeric: true },
+  { key: 'counted_qty', label: 'Counted items', numeric: true, total: 'sum' },
+  { key: 'line_km', label: 'Line km', numeric: true, decimals: 3, total: 'sum' },
+];
+
+const DETAIL_TITLES = {
+  records: 'Asset records',
+  counted: 'Counted items',
+  transformers: 'Transformers',
+  spread: 'Service centre spread',
+};
+
 const EMPTY_FILTERS = {
   provinceId: '',
   areaId: '',
   cscId: '',
   categoryId: '',
   assetTypeId: '',
+  conductorType: '',
   condition: '',
   search: '',
 };
 
-const placeColumns = (level) => [
-  {
-    key: 'group_name',
-    label: level === 'province' ? 'Province' : level === 'area' ? 'Area' : 'CSC',
-    render: (r) => (
-      <>
-        <span className="depot-name">{r.group_name}</span>
-        {r.group_code && r.group_code !== r.group_name && (
-          <span className="depot-code">{r.group_code}</span>
-        )}
-      </>
-    ),
-  },
-  { key: 'records', label: 'Records', numeric: true, total: 'sum', share: true },
-  { key: 'type_count', label: 'Types', numeric: true },
-  { key: 'counted_qty', label: 'Counted nos', numeric: true, total: 'sum' },
-  { key: 'line_km', label: 'Line km', numeric: true, decimals: 3, total: 'sum' },
-];
+const PAGE_CSS = `
+/* ==========================================================
+   Assets page  (AssetsPage.jsx)  --  clearer layout and style
 
-const RECORDS_PER_PAGE = 50;
+   Loaded AFTER assets.css, so these rules win. Everything is
+   scoped to .ax-page, so no other page is affected.
+   ========================================================== */
 
-const DOWNLOADS = [
-  {
-    key: 'report',
-    label: 'Full report (province, area, CSC)',
-    path: '/network/report',
-    file: 'uva-network-asset-report.xlsx',
-  },
-  {
-    key: 'assets-used',
-    label: 'Used assets — every entry',
-    path: '/network/export?view=assets-used',
-    file: 'uva-assets-used.xlsx',
-  },
-  {
-    key: 'assets-used-by-csc',
-    label: 'Used assets — totalled by CSC',
-    path: '/network/export?view=assets-used-by-csc',
-    file: 'uva-assets-used-by-csc.xlsx',
-  },
-  {
-    key: 'asset-types',
-    label: 'Asset catalogue (all types)',
-    path: '/network/export?view=asset-types',
-    file: 'uva-asset-types.xlsx',
-  },
-  {
-    key: 'asset-by-csc',
-    label: 'Assets held, by CSC',
-    path: '/network/export?view=asset-by-csc',
-    file: 'uva-assets-by-csc.xlsx',
-  },
-];
+.dashboard-page.ax-page {
+  --ax-ink: #1f1218;
+  --ax-muted: #6b5560;
+  --ax-line: #ebe1e6;
+  --ax-tint: #f8eef2;
+  --ax-maroon: #6b002c;
+  --ax-maroon-dark: #54001f;
+  --ax-card: #ffffff;
+  --ax-radius: 14px;
+  --ax-shadow: 0 1px 2px rgba(31, 18, 24, 0.04), 0 2px 8px rgba(31, 18, 24, 0.04);
+  --ax-shadow-lift: 0 10px 28px rgba(31, 18, 24, 0.11);
+  --ax-focus: 0 0 0 3px rgba(107, 0, 44, 0.16);
+
+  /* One even step between every section; the sections set no margins. */
+  gap: 16px;
+}
+
+/* Every card on the page shares one surface: border, radius, shadow. */
+.ax-page .dashboard-card,
+.ax-page .ax-bar,
+.ax-page .ax-filters,
+.ax-page .ax-overview > .rp-cd {
+  border: 1px solid var(--ax-line);
+  border-radius: var(--ax-radius);
+  box-shadow: var(--ax-shadow);
+}
+
+/* ---------------------------------------------------------
+   Header: one quiet style for navigation, yellow for the
+   one action that adds something
+   --------------------------------------------------------- */
+
+.ax-page .dashboard-header {
+  padding: 12px 16px;
+  border-radius: 16px;
+}
+
+.ax-page .dashboard-titles h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.ax-page .dashboard-titles p { font-size: 12px; }
+
+.ax-page .dashboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ax-page .dashboard-actions .approvals-button,
+.ax-page .dashboard-actions .refresh-button,
+.ax-page .ax-add-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 15px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s, filter 0.15s;
+}
+
+.ax-page .dashboard-actions .approvals-button,
+.ax-page .dashboard-actions .refresh-button {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  filter: none;
+}
+
+.ax-page .dashboard-actions .approvals-button:hover,
+.ax-page .dashboard-actions .refresh-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.ax-page .ax-add-button {
+  font-weight: 700;
+  color: var(--dash-maroon-deep);
+  background: var(--dash-yellow);
+  border: 1px solid var(--dash-yellow-deep);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+
+.ax-page .ax-add-button:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.ax-page .ax-add-button:disabled {
+  color: rgba(255, 255, 255, 0.7);
+  background: transparent;
+  border: 1px dashed rgba(255, 255, 255, 0.4);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------
+   Global search
+   --------------------------------------------------------- */
+
+.ax-page .ax-global-search {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 10px 16px;
+}
+
+.ax-page .ax-global-search .gs {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+
+.ax-page .ax-global-search .ax-add-button {
+  flex: 0 0 auto;
+}
+
+.ax-page .ax-global-search .gs-field {
+  background: #fff;
+  border-color: #d8c9cf;
+}
+
+.ax-page .ax-global-search .gs-icon,
+.ax-page .ax-global-search .gs-input {
+  color: var(--ax-ink);
+}
+
+.ax-page .ax-global-search .gs-input::placeholder {
+  color: var(--ax-muted);
+}
+
+.ax-page .rp-cd-title h2 {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ax-ink);
+}
+
+/* ---------------------------------------------------------
+   Filters: one tidy card, a grid of equal fields,
+   and a footer row for Download / Clear
+   --------------------------------------------------------- */
+
+.ax-page .ax-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.9rem 1rem;
+  align-items: end;
+  margin: 1rem 0;
+  padding: 1.1rem 1.25rem;
+  background: var(--ax-card);
+  border: 1px solid var(--ax-line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 18, 24, 0.04);
+}
+
+.ax-page .ax-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.ax-page .ax-filter > span {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+}
+
+.ax-page .ax-filter select,
+.ax-page .ax-filter input {
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--ax-ink);
+  background: #fff;
+  border: 1px solid #d8c9cf;
+  border-radius: 10px;
+}
+
+.ax-page .ax-filter select:focus,
+.ax-page .ax-filter input:focus {
+  outline: none;
+  border-color: var(--ax-maroon);
+  box-shadow: 0 0 0 3px rgba(107, 0, 44, 0.14);
+}
+
+/* The search box gets more room than a dropdown. */
+.ax-page .ax-filter-grow {
+  grid-column: span 2;
+}
+
+/* Download controls sit on their own row, set apart by a thin line. */
+.ax-page .ax-filter-download {
+  grid-column: span 2;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--ax-line);
+}
+
+.ax-page .ax-filter-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.6rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--ax-line);
+}
+
+.ax-page .ax-filter-actions button {
+  min-height: 40px;
+}
+
+/* The line saying which type is being shown. */
+.ax-page .ax-active-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0.6rem 1rem;
+  font-size: 0.9rem;
+  color: var(--ax-ink);
+  background: var(--ax-tint);
+  border: 1px solid #ecd3dd;
+  border-left: 4px solid var(--ax-maroon);
+  border-radius: 10px;
+}
+
+/* ---------------------------------------------------------
+   Summary cards: five clear tiles, each with a colour bar
+   --------------------------------------------------------- */
+
+.ax-page .summary-cards.ax-totals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+/* Keep the summary row compact; details are shown only after a tile is
+   selected. */
+.ax-page .ax-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+  margin: 0;
+}
+
+.ax-page .ax-overview > .rp-cd { margin: 0; }
+
+/* One tile style for all five: a white surface, the figure in ink, and
+   the dashboard's thin colour edge (Dashbord.css, .summary-card::before)
+   telling the tiles apart. The thick 5px bars that used to sit here made
+   the row read as five unrelated widgets. */
+.ax-page .summary-cards.ax-totals .summary-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 0.4rem;
+  padding: 1rem 1.15rem 1.05rem;
+  font: inherit;
+  text-align: left;
+  color: var(--ax-ink);
+  background: var(--ax-card);
+  border: 1px solid var(--ax-line);
+  border-radius: var(--ax-radius);
+  box-shadow: var(--ax-shadow);
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+}
+
+.ax-page .summary-cards.ax-totals .summary-card:hover {
+  border-color: rgba(107, 0, 44, 0.28);
+  box-shadow: var(--ax-shadow-lift);
+  transform: translateY(-1px);
+}
+
+.ax-page .summary-cards.ax-totals .summary-card:focus-visible {
+  outline: none;
+  border-color: var(--ax-maroon);
+  box-shadow: var(--ax-focus);
+}
+
+.ax-page .summary-cards.ax-totals .summary-card.is-selected {
+  border-color: var(--ax-maroon);
+  box-shadow: 0 0 0 2px rgba(107, 0, 44, 0.1), var(--ax-shadow);
+}
+
+.ax-page .summary-card .summary-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+}
+
+/* Always shown: a touch screen has no hover to reveal it. */
+.ax-page .summary-card .summary-more {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ax-muted);
+  opacity: 1;
+  transition: color 0.15s ease;
+}
+
+.ax-page .summary-card:hover .summary-more,
+.ax-page .summary-card:focus-visible .summary-more {
+  color: var(--ax-maroon);
+}
+
+.ax-page .summary-card .summary-value {
+  font-size: 1.75rem;
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ax-ink);
+}
+
+.ax-page .summary-card .ax-unit {
+  margin-left: 2px;
+  font-size: 0.85rem;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ax-muted);
+}
+
+.ax-page .summary-card .summary-hint {
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--ax-muted);
+}
+
+/* ---------------------------------------------------------
+   Main panel: segmented tabs, summary text, tables
+   --------------------------------------------------------- */
+
+.ax-page .ax-main {
+  padding: 1.1rem 1.25rem 1.25rem;
+  background: var(--ax-card);
+  border: 1px solid var(--ax-line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 18, 24, 0.04);
+}
+
+.ax-page .register-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.ax-page .register-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.ax-page .register-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: #f3e9ed;
+  border-radius: 12px;
+}
+
+.ax-page .register-tab {
+  padding: 0.45rem 0.95rem;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ax-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.ax-page .register-tab:hover {
+  color: var(--ax-ink);
+}
+
+.ax-page .register-tab.is-active {
+  color: var(--ax-maroon);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(31, 18, 24, 0.16);
+}
+
+.ax-page .register-summary {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ax-muted);
+}
+
+/* The explanatory line under the tabs: a calm note, not body text. */
+.ax-page .ax-view-hint {
+  margin: 0 0 1rem;
+  padding: 0.7rem 1rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ax-muted);
+  background: #faf6f8;
+  border-left: 3px solid #e3c9d4;
+  border-radius: 8px;
+}
+
+/* ---------------------------------------------------------
+   Tables
+   --------------------------------------------------------- */
+
+.ax-page .depot-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ax-page .depot-table thead th {
+  padding: 0.65rem 0.8rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+  background: #faf6f8;
+  border-bottom: 1px solid var(--ax-line);
+}
+
+.ax-page .depot-table tbody td {
+  padding: 0.7rem 0.8rem;
+  font-size: 0.92rem;
+  vertical-align: middle;
+  color: var(--ax-ink);
+  border-bottom: 1px solid #f1e8ec;
+}
+
+.ax-page .depot-table tbody tr:hover td {
+  background: var(--ax-tint);
+}
+
+.ax-page .depot-name {
+  display: block;
+  font-weight: 700;
+  color: var(--ax-ink);
+}
+
+.ax-page .depot-code {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.78rem;
+  color: var(--ax-muted);
+}
+
+.ax-page .numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------
+   Pager
+   --------------------------------------------------------- */
+
+.ax-page .ax-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1rem;
+  font-size: 0.88rem;
+  color: var(--ax-muted);
+}
+
+/* The same paging beside the record count, above the table. */
+.ax-page .ax-pager-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.ax-page .ax-more-types {
+  margin: 0.6rem 0 0;
+}
+
+/* ---------------------------------------------------------
+   Smaller screens
+   --------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .ax-page .ax-filters {
+    grid-template-columns: 1fr;
+    padding: 1rem;
+  }
+
+  .ax-page .ax-filter-grow,
+  .ax-page .ax-filter-download {
+    grid-column: auto;
+  }
+
+  .ax-page .summary-cards.ax-totals {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+
+  .ax-page .summary-cards.ax-totals .summary-card {
+    padding: 0.6rem 0.45rem;
+  }
+
+  .ax-page .summary-card .summary-more {
+    display: none;
+  }
+
+  .ax-page .summary-card .summary-value {
+    font-size: clamp(0.9rem, 3.8vw, 1.25rem);
+  }
+
+  .ax-page .summary-card .summary-hint {
+    font-size: 0.68rem;
+    line-height: 1.25;
+  }
+
+  .ax-page .register-tabs {
+    width: 100%;
+  }
+
+  .ax-page .register-tab {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
+
+@media (max-width: 540px) {
+  .ax-page .ax-global-search {
+    flex-wrap: wrap;
+  }
+
+  .ax-page .ax-global-search .gs {
+    flex: 1 1 100%;
+  }
+
+  .ax-page .ax-global-search .ax-add-button {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .ax-page .summary-cards.ax-totals {
+    gap: 0.25rem;
+  }
+
+  .ax-page .summary-cards.ax-totals .summary-card {
+    padding: 0.45rem 0.25rem;
+  }
+
+  .ax-page .summary-card .summary-label {
+    font-size: 0.55rem;
+    letter-spacing: 0.02em;
+  }
+
+  .ax-page .summary-card .summary-value {
+    font-size: clamp(0.72rem, 3.5vw, 0.9rem);
+  }
+
+  .ax-page .summary-card .summary-hint {
+    font-size: 0.58rem;
+  }
+}
+
+/* ==========================================================
+   Asset hierarchy  (AssetHierarchy.jsx)
+   Main asset cards  >  asset type rows  >  conductor rows
+   ========================================================== */
+
+.ah {
+  --ah-ink: #1f1218;
+  --ah-muted: #6b5560;
+  --ah-line: #e8dde2;
+  --ah-tint: #f8eef2;
+  --ah-maroon: #6b002c;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.ah-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+/* ---------- main asset card ---------- */
+
+.ah-cat {
+  background: #fff;
+  border: 1px solid var(--ah-line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 18, 24, 0.04);
+  overflow: hidden;
+}
+
+.ah-cat.is-open {
+  border-color: #dcc3cd;
+}
+
+.ah-cat-head {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  width: 100%;
+  padding: 0.95rem 1.1rem;
+  font: inherit;
+  text-align: left;
+  color: var(--ah-ink);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.ah-cat-head:hover {
+  background: #fbf6f8;
+}
+
+.ah-chev {
+  display: inline-block;
+  width: 1rem;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--ah-muted);
+  transition: transform 0.15s ease;
+}
+
+.ah-chev-sm {
+  font-size: 1.1rem;
+  margin-right: 0.35rem;
+}
+
+.ah-cat.is-open > .ah-cat-head .ah-chev,
+.ah-type.is-open > .ah-type-row .ah-chev {
+  transform: rotate(90deg);
+}
+
+.ah-cat-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ah-cat-title strong {
+  font-size: 1.02rem;
+  font-weight: 700;
+}
+
+.ah-cat-title small {
+  font-size: 0.8rem;
+  color: var(--ah-muted);
+}
+
+.ah-cat-total {
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ah-cat-total em,
+.ah-type-val em {
+  font-size: 0.8rem;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ah-muted);
+}
+
+.ah-plus {
+  color: var(--ah-muted);
+  font-weight: 600;
+}
+
+/* ---------- asset type rows ---------- */
+
+.ah-types {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0 1.1rem 1rem 2.6rem;
+  list-style: none;
+}
+
+.ah-type-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto 2.6rem;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  color: var(--ah-ink);
+  background: #faf6f8;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.ah-type-row:hover {
+  background: var(--ah-tint);
+}
+
+.ah-type.is-selected > .ah-type-row {
+  background: var(--ah-tint);
+  border-color: #dcb3c4;
+}
+
+.ah-type.is-muted .ah-type-name,
+.ah-type.is-muted .ah-type-val {
+  color: var(--ah-muted);
+}
+
+/* "Show 41 more types with nothing recorded" */
+.ah-more {
+  padding: 0.35rem 0 0;
+}
+
+.ah-type-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.ah-type-name small {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--ah-muted);
+}
+
+.ah-type-val {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ah-type-pct {
+  font-size: 0.8rem;
+  color: var(--ah-muted);
+  text-align: right;
+}
+
+/* ---------- share bar ---------- */
+
+.ah-bar {
+  display: block;
+  height: 6px;
+  background: rgba(107, 0, 44, 0.14);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.ah-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ah-maroon);
+  border-radius: 3px;
+}
+
+/* ---------- conductors (MV) ---------- */
+
+.ah-kids {
+  margin: 0.4rem 0 0.4rem 1.4rem;
+  padding: 0.2rem 0 0.2rem 1rem;
+  border-left: 2px solid #ecd3dd;
+}
+
+.ah-stack {
+  display: flex;
+  height: 10px;
+  margin: 0.3rem 0 0.7rem;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #f3e9ed;
+}
+
+.ah-stack span {
+  display: block;
+  height: 100%;
+}
+
+.ah-conductors {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.ah-conductor {
+  display: grid;
+  grid-template-columns: 0.8rem minmax(0, 1fr) auto 2.6rem;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  color: var(--ah-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ah-conductor:hover {
+  background: var(--ah-tint);
+}
+
+.ah-conductor.is-selected {
+  background: var(--ah-tint);
+  border-color: #dcb3c4;
+}
+
+.ah-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 3px;
+}
+
+.ah-conductor-name {
+  font-weight: 600;
+}
+
+.ah-all {
+  margin-top: 0.2rem;
+}
+
+/* ---------- narrow screens ---------- */
+
+@media (max-width: 640px) {
+  .ah-types {
+    padding-left: 1.1rem;
+  }
+
+  .ah-type-row {
+    grid-template-columns: minmax(0, 1fr) auto 2.4rem;
+  }
+
+  .ah-type-row .ah-bar {
+    display: none;
+  }
+
+  .ah-cat-total {
+    font-size: 1.05rem;
+  }
+}
+
+/* ==========================================================
+   Search bar, filter chips, tab counts, loading state
+   ========================================================== */
+
+.ax-page .ax-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.75rem;
+  background: var(--ax-card);
+}
+
+.ax-page .ax-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 42px;
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ax-ink);
+  background: #fff;
+  border: 1px solid #d8c9cf;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.ax-page .ax-toggle:hover,
+.ax-page .ax-toggle.is-open {
+  background: var(--ax-tint);
+  border-color: #dcb3c4;
+}
+
+.ax-page .ax-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  padding: 0 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fff;
+  background: var(--ax-maroon);
+  border-radius: 999px;
+}
+
+.ax-page .ax-export {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ax-page .ax-export select {
+  min-height: 42px;
+  max-width: 230px;
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--ax-ink);
+  background: #fff;
+  border: 1px solid #d8c9cf;
+  border-radius: 10px;
+}
+
+.ax-page .ax-export button {
+  min-height: 42px;
+  padding: 0 16px;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  border-radius: 10px;
+}
+
+/* active filters */
+.ax-page .ax-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+.ax-page .ax-chips-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+}
+
+.ax-page .ax-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.45rem 0.3rem 0.8rem;
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--ax-ink);
+  background: var(--ax-tint);
+  border: 1px solid #ecd3dd;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ax-page .ax-chip span {
+  color: var(--ax-muted);
+}
+
+.ax-page .ax-chip i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  font-style: normal;
+  line-height: 1;
+  color: var(--ax-maroon);
+  background: #fff;
+  border-radius: 50%;
+}
+
+.ax-page .ax-chip:hover {
+  background: #f1dde5;
+}
+
+/* the opened filter panel */
+.ax-page .ax-bar-wrap .ax-filters {
+  margin: 0.75rem 0 0;
+}
+
+.ax-page .ax-filter-group {
+  grid-column: 1 / -1;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ax-maroon);
+}
+
+.ax-page .ax-filter-group:not(:first-child) {
+  margin-top: 0.4rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--ax-line);
+}
+
+/* number beside each tab name */
+.ax-page .register-tab-count {
+  margin-left: 0.45rem;
+  padding: 0.05rem 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ax-muted);
+  background: #ead9e0;
+  border-radius: 999px;
+}
+
+.ax-page .register-tab.is-active .register-tab-count {
+  color: #fff;
+  background: var(--ax-maroon);
+}
+
+/* tiles while the first load is running */
+.ax-page .summary-card.is-loading .summary-value,
+.ax-page .summary-card.is-loading .summary-hint {
+  color: transparent;
+  background: linear-gradient(90deg, #f1e8ec, #f8f2f5, #f1e8ec);
+  background-size: 200% 100%;
+  border-radius: 6px;
+  animation: ax-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes ax-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (max-width: 720px) {
+  .ax-page .ax-export {
+    width: 100%;
+  }
+
+  .ax-page .ax-export select {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+  }
+}
+
+`;
 
 const AssetsPage = () => {
+  const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const user = useCurrentUser();
   const mayWrite = canWriteNetwork(user);
 
-  const [view, setView] = useState('types');
-  const [placeLevel, setPlaceLevel] = useState('csc');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
 
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState('');
 
   const [summary, setSummary] = useState(null);
-  const [categories, setCategories] = useState([]);
-  const [places, setPlaces] = useState([]);
-  const [catalogue, setCatalogue] = useState(null);
-  const [records, setRecords] = useState(null);
-  const [page, setPage] = useState(1);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [selectedTile, setSelectedTile] = useState(null);
+  const [detailRows, setDetailRows] = useState([]);
+  const [detailTotal, setDetailTotal] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [detailRefresh, setDetailRefresh] = useState(0);
 
   const [transformerId, setTransformerId] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [notice, setNotice] = useState('');
 
-  const [download, setDownload] = useState('report');
-  const [downloading, setDownloading] = useState(false);
+  const conductorPlace = useMemo(
+    () => ({ provinceId: '', areaId: filters.areaId, cscId: filters.cscId }),
+    [filters.areaId, filters.cscId]
+  );
 
   /* The filter values, in the shape the API expects. Built once and
      shared by every request, which is what keeps the panels agreeing. */
@@ -289,6 +1259,7 @@ const AssetsPage = () => {
       csc_id: filters.cscId || undefined,
       category_id: filters.categoryId === '' ? undefined : filters.categoryId,
       asset_type_id: filters.assetTypeId || undefined,
+      conductor_type: filters.conductorType || undefined,
       condition: filters.condition || undefined,
       search: filters.search.trim() || undefined,
     }),
@@ -325,9 +1296,6 @@ const AssetsPage = () => {
         search: term || '',
       });
 
-      // Place and text searches show the matching records, not a card
-      // summary that cannot expose each individual asset.
-      if (cscId || term) setView('records');
     }
   }, [searchParams]);
 
@@ -336,20 +1304,8 @@ const AssetsPage = () => {
     setError('');
 
     try {
-      const [sum, cat, place, types] = await Promise.all([
-        axiosClient.get('/network/assets/summary', { params }),
-        axiosClient.get('/network/assets/catalog', { params }),
-        axiosClient.get('/network/assets/breakdown', {
-          params: { ...params, level: placeLevel },
-        }),
-        // Straight from asset_categories and asset_types.
-        axiosClient.get('/network/assets/types', { params }),
-      ]);
-
-      setSummary(sum.data);
-      setCategories(cat.data || []);
-      setPlaces(place.data?.rows || []);
-      setCatalogue(types.data || null);
+      const { data } = await axiosClient.get('/network/assets/summary', { params });
+      setSummary(data);
     } catch (err) {
       setError(
         err.response
@@ -359,107 +1315,91 @@ const AssetsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [params, placeLevel]);
+  }, [params]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  /* The record list is paged and only fetched when it is on screen.
-     Pulling three thousand rows to render a card grid would be work
-     nobody asked for. */
   useEffect(() => {
-    if (view !== 'records') return;
+    if (!selectedTile || selectedTile === 'line') {
+      setDetailRows([]);
+      setDetailTotal(null);
+      setDetailError('');
+      setDetailLoading(false);
+      return undefined;
+    }
 
     let cancelled = false;
+    setDetailLoading(true);
+    setDetailError('');
 
-    axiosClient
-      .get('/network/assets/records', {
-        params: { ...params, page, limit: RECORDS_PER_PAGE },
-      })
-      .then(({ data }) => {
-        if (!cancelled) setRecords(data);
-      })
-      .catch(() => {
-        if (!cancelled) setRecords({ rows: [], total: 0, last_page: 1, page: 1 });
-      });
+    const loadDetails = async () => {
+      try {
+        let rows = [];
+        let total = 0;
 
+        if (selectedTile === 'counted') {
+          const { data } = await axiosClient.get('/network/assets/catalog', { params });
+          rows = (Array.isArray(data) ? data : []).flatMap((category) =>
+            (category.by_unit || [])
+              .filter(
+                (unit) =>
+                  unit.unit_of_measure === 'nos' && num(unit.quantity) > 0
+              )
+              .map((unit) => ({
+                category_name: category.category_name,
+                quantity: unit.quantity,
+                records: unit.records,
+              }))
+          );
+          total = rows.length;
+        } else if (selectedTile === 'spread') {
+          const { data } = await axiosClient.get('/network/assets/breakdown', {
+            params: { ...params, level: 'csc' },
+          });
+          rows = data.rows || [];
+          total = rows.length;
+        } else {
+          const recordParams = {
+            ...params,
+            page: 1,
+            limit: 50,
+            ...(selectedTile === 'transformers' ? { source: 'transformers' } : {}),
+          };
+          const { data } = await axiosClient.get('/network/assets/records', {
+            params: recordParams,
+          });
+          rows = data.rows || [];
+          total = data.total || 0;
+        }
+
+        if (!cancelled) {
+          setDetailRows(rows);
+          setDetailTotal(total);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDetailError(
+            err.response
+              ? `The server returned ${err.response.status} while loading details.`
+              : 'Could not reach the API while loading details.'
+          );
+        }
+      } finally {
+        if (!cancelled) setDetailLoading(false);
+      }
+    };
+
+    loadDetails();
     return () => {
       cancelled = true;
     };
-  }, [view, params, page]);
-
-  // Any change of filter starts the list again at the first page, or a
-  // narrowed result would open on page 7 of 2 and look empty.
-  useEffect(() => setPage(1), [params]);
-
-  const setFilter = (name, value) => {
-    setFilters((f) => {
-      const next = { ...f, [name]: value };
-      if (name === 'provinceId') {
-        next.areaId = '';
-        next.cscId = '';
-      }
-      if (name === 'areaId') next.cscId = '';
-      // Picking a category clears a type from another category, which
-      // would otherwise leave the page filtered to nothing.
-      if (name === 'categoryId') next.assetTypeId = '';
-      return next;
-    });
-
-    // A type, CSC or text search needs row-level detail, so move straight
-    // to the paged records table when one is entered.
-    if (['assetTypeId', 'cscId', 'search'].includes(name) && String(value).trim()) {
-      setView('records');
-    }
-  };
-
-  /* A row in the "by place" table is a place, so selecting it goes into
-     that place: a province opens its areas, an area opens its CSCs, and a
-     CSC — which has nothing below it — opens its records. */
-  const openPlaceRow = (row) => {
-    if (placeLevel === 'province') {
-      setFilter('provinceId', String(row.group_id));
-      setPlaceLevel('area');
-      return;
-    }
-    if (placeLevel === 'area') {
-      setFilter('areaId', String(row.group_id));
-      setPlaceLevel('csc');
-      return;
-    }
-    setFilter('cscId', String(row.group_id));
-  };
-
-  const typeChoices = useMemo(
-    () =>
-      (options?.types || []).filter(
-        (t) =>
-          !filters.categoryId ||
-          String(t.category_id) === String(filters.categoryId)
-      ),
-    [options, filters.categoryId]
-  );
-
-  const cscChoices = useMemo(
-    () =>
-      (options?.cscs || []).filter(
-        (c) => !filters.areaId || String(c.area_id) === String(filters.areaId)
-      ),
-    [options, filters.areaId]
-  );
+  }, [detailRefresh, params, selectedTile]);
 
   const filtered = useMemo(
     () => Object.values(filters).some((v) => String(v).trim() !== ''),
     [filters]
-  );
-
-  const activeType = useMemo(
-    () =>
-      (options?.types || []).find(
-        (t) => String(t.asset_type_id) === String(filters.assetTypeId)
-      ),
-    [options, filters.assetTypeId]
   );
 
   const goBack = () => {
@@ -467,26 +1407,15 @@ const AssetsPage = () => {
     else navigate('/dashboard');
   };
 
-  const runDownload = async () => {
-    const choice = DOWNLOADS.find((d) => d.key === download);
-    if (!choice) return;
-
-    setDownloading(true);
-    setError('');
-    try {
-      // Fetched as a blob rather than linked, so the request carries the
-      // Authorization header a plain <a href> would drop.
-      const name = await downloadFromApi(choice.path, choice.file);
-      setNotice(`Downloaded ${name}.`);
-    } catch (err) {
-      setError(
-        err.response
-          ? `Could not build that file (${err.response.status}).`
-          : 'Could not reach the API to build the file.'
-      );
-    } finally {
-      setDownloading(false);
-    }
+  const closeTransformer = () => {
+    const returnTo = location.state?.returnTo;
+    setTransformerId(null);
+    navigate(
+      typeof returnTo === 'string' && !returnTo.startsWith('/assets')
+        ? returnTo
+        : '/dashboard',
+      { replace: true }
+    );
   };
 
   const onSaved = (data) => {
@@ -503,10 +1432,12 @@ const AssetsPage = () => {
         '.'
     );
     load();
+    setDetailRefresh((current) => current + 1);
   };
 
   return (
     <div className="dashboard-page ax-page">
+      <style>{PAGE_CSS}</style>
       <header className="dashboard-header">
         <div className="dashboard-identity">
           <button type="button" className="dashboard-back" onClick={goBack}>
@@ -522,45 +1453,12 @@ const AssetsPage = () => {
         </div>
 
         <div className="dashboard-actions">
-          {/* Access requests reach an administrator on every page, not
-              only on the dashboard. */}
-          <NotificationBell />
-
           <button
             type="button"
             className="approvals-button"
             onClick={() => navigate('/dashboard')}
           >
             Dashboard
-          </button>
-
-          <button
-            type="button"
-            className="approvals-button"
-            onClick={() => navigate('/hv-length')}
-          >
-            HV Length
-          </button>
-
-          {/* Offered to everyone and disabled with a reason, rather than
-              hidden. A viewer who cannot find the button assumes the
-              feature is missing; one who sees it greyed knows to ask. */}
-          <button
-            type="button"
-            className="ax-add-button"
-            onClick={() => setAddOpen(true)}
-            disabled={!mayWrite}
-            title={
-              mayWrite
-                ? 'Record assets against a CSC'
-                : 'Your role does not allow recording assets. An administrator can widen your access.'
-            }
-          >
-            + Add assets
-          </button>
-
-          <button className="refresh-button" onClick={load} disabled={loading}>
-            {loading ? 'Loading...' : '↻ Refresh'}
           </button>
         </div>
       </header>
@@ -574,399 +1472,139 @@ const AssetsPage = () => {
         </div>
       )}
 
-      {/* Requirement in its own right, and independent of the filters
-          below: somebody looking up one transformer by number does not
-          want the answer hidden because the page is filtered to another
-          area. */}
-      <TransformerLookup onOpen={setTransformerId} />
-
-      <section className="ax-filters">
-        <label className="ax-filter">
-          <span>Province</span>
-          <select
-            value={filters.provinceId}
-            onChange={(e) => setFilter('provinceId', e.target.value)}
-          >
-            <option value="">All provinces</option>
-            {(options?.provinces || []).map((p) => (
-              <option key={p.province_id} value={p.province_id}>
-                {p.province_name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="ax-filter">
-          <span>Area</span>
-          <select
-            value={filters.areaId}
-            onChange={(e) => setFilter('areaId', e.target.value)}
-          >
-            <option value="">All areas</option>
-            {(options?.areas || [])
-              .filter(
-                (a) =>
-                  !filters.provinceId ||
-                  String(a.province_id) === String(filters.provinceId)
-              )
-              .map((a) => (
-              <option key={a.area_id} value={a.area_id}>
-                {a.area_name} ({a.area_code})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="ax-filter">
-          <span>CSC</span>
-          <select
-            value={filters.cscId}
-            onChange={(e) => setFilter('cscId', e.target.value)}
-          >
-            <option value="">
-              {filters.areaId ? 'All in this area' : 'All CSCs'}
-            </option>
-            {cscChoices.map((c) => (
-              <option key={c.csc_id} value={c.csc_id}>
-                {c.csc_name} ({c.csc_code})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="ax-filter">
-          <span>Main asset</span>
-          <select
-            value={filters.categoryId}
-            onChange={(e) => setFilter('categoryId', e.target.value)}
-          >
-            <option value="">All categories</option>
-            {(options?.categories || []).map((c) => (
-              <option key={c.category_id} value={c.category_id}>
-                {c.category_name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="ax-filter">
-          <span>Asset type</span>
-          <select
-            value={filters.assetTypeId}
-            onChange={(e) => setFilter('assetTypeId', e.target.value)}
-          >
-            <option value="">All asset types</option>
-            {typeChoices.map((t) => (
-              <option key={t.asset_type_id} value={t.asset_type_id}>
-                {t.type_name} ({t.type_code})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="ax-filter">
-          <span>Condition</span>
-          <select
-            value={filters.condition}
-            onChange={(e) => setFilter('condition', e.target.value)}
-          >
-            <option value="">Any condition</option>
-            {(options?.conditions || []).map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="ax-filter ax-filter-grow">
-          <span>Search</span>
-          <input
-            type="search"
-            value={filters.search}
-            placeholder="Asset code, substation, switch or CSC"
-            onChange={(e) => setFilter('search', e.target.value)}
-          />
-        </label>
-
-        {/* Downloads sit beside the filters rather than in the header,
-            because the header already carries four buttons and this is
-            the row people are already working in. The files are the
-            whole register, not the current filter — a report that
-            silently omitted whatever was filtered out would be a
-            dangerous thing to sign off. */}
-        <label className="ax-filter ax-filter-download">
-          <span>Download</span>
-          <select
-            value={download}
-            onChange={(e) => setDownload(e.target.value)}
-          >
-            {DOWNLOADS.map((d) => (
-              <option key={d.key} value={d.key}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="ax-filter ax-filter-actions">
-          <button
-            type="button"
-            className="dash-btn-primary dash-btn-sm"
-            onClick={runDownload}
-            disabled={downloading}
-            title="Builds an Excel file of the whole register, not the current filter"
-          >
-            {downloading ? 'Building...' : '↓ Excel'}
-          </button>
-
-          <button
-            type="button"
-            className="dash-btn-quiet dash-btn-sm"
-            onClick={() => setFilters(EMPTY_FILTERS)}
-            disabled={!filtered}
-          >
-            Clear filters
-          </button>
-        </div>
+      <section className="dashboard-card ax-global-search">
+        <GlobalSearch />
+        <button
+          type="button"
+          className="ax-add-button"
+          onClick={() => setAddOpen(true)}
+          disabled={!mayWrite}
+          title={
+            mayWrite
+              ? 'Record assets against a CSC'
+              : 'Your role does not allow recording assets. An administrator can widen your access.'
+          }
+        >
+          + Add assets
+        </button>
       </section>
-
-      {/* A type filter is set by clicking a card, far from the filter
-          row, so it says so here where the numbers it changed are. */}
-      {activeType && (
-        <div className="ax-active-filter">
-          Showing <strong>{activeType.type_name}</strong> only.
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => setFilter('assetTypeId', '')}
-          >
-            Show all types
-          </button>
-        </div>
-      )}
 
       {error && <div className="register-error">{error}</div>}
 
-      {/* The five figures worth knowing before anything else. Each one
-          opens the table it was added up from, so the page starts simple
-          and the detail is one click away rather than all at once. */}
-      <section className="summary-cards ax-totals">
-        {TOTAL_TILES.map((tile) => (
-          <button
-            type="button"
-            key={tile.kind}
-            className={`summary-card is-clickable ${tile.accent}`}
-            onClick={() => setView(tile.view)}
-            title={tile.title}
-          >
-            <span className="summary-label">
-              {tile.label}
-              <span className="summary-more" aria-hidden="true">
-                Details &rarr;
-              </span>
-            </span>
-            <span className="summary-value">{tile.value(summary)}</span>
-            <span className="summary-hint">{tile.hint(summary, filtered)}</span>
-          </button>
-        ))}
-      </section>
-
-      <section className="dashboard-card ax-main">
-        <div className="register-toolbar">
-          <div className="register-tabs" role="tablist" aria-label="Asset view">
-            {VIEWS.map((v) => (
-              <button
-                key={v.key}
-                type="button"
-                role="tab"
-                aria-selected={view === v.key}
-                className={`register-tab${view === v.key ? ' is-active' : ''}`}
-                onClick={() => setView(v.key)}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="register-toolbar-right">
-            {view === 'places' && (
-              <div className="register-tabs" role="tablist" aria-label="Grouping level">
-                {PLACE_LEVELS.map((l) => (
-                  <button
-                    key={l.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={placeLevel === l.key}
-                    className={`register-tab${placeLevel === l.key ? ' is-active' : ''}`}
-                    onClick={() => setPlaceLevel(l.key)}
-                  >
-                    {l.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <span className="register-summary">
-              {view === 'records' && records
-                ? `${formatNumber(records.total)} records · page ${records.page} of ${records.last_page}`
-                : view === 'places'
-                ? `${formatNumber(places.length)} places`
-                : view === 'all' && catalogue
-                ? `${formatNumber(catalogue.type_count)} types in ${formatNumber(
-                    catalogue.category_count
-                  )} categories`
-                : `${formatNumber(categories.length)} categories`}
-            </span>
-          </div>
-        </div>
-
-        {/* ------------------------- asset types ------------------------- */}
-        {view === 'types' && (
-          <>
-            <p className="ax-block-hint ax-view-hint">
-              Each row is a main asset. Open one with <strong>+</strong> to see the
-              types inside it, and select a type to open its records. Counted
-              items and line are in separate columns because they are different
-              units.
-            </p>
-
-            <CategoryTable
-              categories={categories}
-              typeFilter={filters.assetTypeId}
-              onPickType={(id) => setFilter('assetTypeId', id)}
-            />
-          </>
-        )}
-
-        {/* -------------------------- by place --------------------------- */}
-        {view === 'places' && (
-          <>
-            <p className="ax-block-hint ax-view-hint">
-              An asset belongs to exactly one CSC, so these levels all add up to
-              the same records. Counted items and line are kept in separate
-              columns because they are different units. Select a row to open
-              the place inside it.
-            </p>
-
-            <DataTable
-              columns={placeColumns(placeLevel)}
-              rows={places}
-              rowKey={(r) => `${placeLevel}-${r.group_id}`}
-              initialSortKey="records"
-              footerLabel="Total"
-              emptyMessage="Nothing matches these filters."
-              isRowMuted={(r) => num(r.records) === 0}
-              onRowClick={openPlaceRow}
-              rowTitle={(r) =>
-                placeLevel === 'csc'
-                  ? `Every record in ${r.group_name}`
-                  : `Open ${r.group_name}`
+      {/* The five figures worth knowing before anything else. */}
+      <div className="ax-overview">
+        <section className="summary-cards ax-totals" aria-busy={loading}>
+          {TOTAL_TILES.map((tile) => (
+            <button
+              type="button"
+              key={tile.kind}
+              className={`summary-card ${tile.accent}${
+                loading ? ' is-loading' : ''
+              }${selectedTile === tile.kind ? ' is-selected' : ''}`}
+              aria-pressed={selectedTile === tile.kind}
+              aria-controls={
+                selectedTile === tile.kind ? 'asset-card-details' : undefined
               }
-            />
-          </>
-        )}
-
-        {/* ------------- all assets, from the two reference tables ------- */}
-        {view === 'all' && (
-          <>
-            <p className="ax-block-hint ax-view-hint">
-              Every category and type defined in <code>asset_categories</code> and{' '}
-              <code>asset_types</code>, with what is held against each. Types
-              holding nothing are listed too — that a type has no records is
-              itself worth seeing. Select a row to open that type's records.
-            </p>
-
-            <DataTable
-              columns={ALL_COLUMNS}
-              rows={catalogue?.rows || []}
-              rowKey={(r) => `type-${r.asset_type_id}`}
-              initialSortKey="records"
-              footerLabel="All types"
-              emptyMessage="No asset types are defined."
-              isRowMuted={(r) => num(r.records) === 0}
-              isRowActive={(r) =>
-                String(filters.assetTypeId) === String(r.asset_type_id)
-              }
-              onRowClick={(r) =>
-                setFilter(
-                  'assetTypeId',
-                  String(filters.assetTypeId) === String(r.asset_type_id)
-                    ? ''
-                    : String(r.asset_type_id)
+              onClick={() =>
+                setSelectedTile((current) =>
+                  current === tile.kind ? null : tile.kind
                 )
               }
-              rowTitle={(r) =>
-                String(filters.assetTypeId) === String(r.asset_type_id)
-                  ? 'Showing only this type. Select again to clear.'
-                  : `Show only ${r.type_name}`
-              }
-              maxHeight={560}
-            />
-          </>
-        )}
+            >
+              <span className="summary-label">
+                {tile.label}
+                <span className="summary-more">Details</span>
+              </span>
+              <span className="summary-value">{tile.value(summary)}</span>
+              <span className="summary-hint">{tile.hint(summary, filtered)}</span>
+            </button>
+          ))}
+        </section>
+      </div>
 
-        {/* ------------------------- all records ------------------------- */}
-        {view === 'records' && (
-          <>
-            <p className="ax-block-hint ax-view-hint">
-              Every individual record, newest first. Transformers and switchgear
-              come from their own registers; anything entered through this page
-              shows as held by a CSC.
-            </p>
+      {selectedTile === 'line' ? (
+        <div id="asset-card-details">
+          <ConductorSummary
+            variant="panel"
+            place={conductorPlace}
+            options={options}
+            open
+            onToggle={() => setSelectedTile(null)}
+          />
+        </div>
+      ) : (
+        selectedTile && (
+          <section
+            id="asset-card-details"
+            className="dashboard-card ax-main ax-selected-detail"
+            aria-live="polite"
+          >
+            <div className="register-toolbar">
+              <div>
+                <h2>{DETAIL_TITLES[selectedTile]}</h2>
+                {!detailLoading && !detailError && detailTotal !== null && (
+                  <p className="register-summary">
+                    {selectedTile === 'records' || selectedTile === 'transformers'
+                      ? `Showing ${formatNumber(detailRows.length)} of ${formatNumber(
+                          detailTotal
+                        )} records`
+                      : `${formatNumber(detailTotal)} ${
+                          selectedTile === 'spread' ? 'service centres' : 'categories'
+                        }`}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setSelectedTile(null)}
+                aria-label="Close selected asset details"
+              >
+                Close
+              </button>
+            </div>
 
-            {!records ? (
-              <div className="chart-empty">Loading records...</div>
-            ) : records.rows.length === 0 ? (
-              <div className="chart-empty">Nothing matches these filters.</div>
+            {detailLoading ? (
+              <div className="chart-empty">Loading details...</div>
+            ) : detailError ? (
+              <div className="register-error">{detailError}</div>
             ) : (
-              <>
-                <DataTable
-                  columns={RECORD_COLUMNS}
-                  rows={records.rows}
-                  rowKey={(r) => `${r.source}-${r.source_id}`}
-                  initialSortKey="quantity"
-                  footerLabel="On this page"
-                  emptyMessage="Nothing matches these filters."
-                  maxHeight={560}
-                />
-
-                <div className="ax-pager">
-                  <button
-                    type="button"
-                    className="dash-btn-quiet dash-btn-sm"
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={records.page <= 1}
-                  >
-                    &larr; Previous
-                  </button>
-
-                  <span>
-                    {formatNumber((records.page - 1) * records.limit + 1)}–
-                    {formatNumber(
-                      Math.min(records.page * records.limit, records.total)
-                    )}{' '}
-                    of {formatNumber(records.total)}
-                  </span>
-
-                  <button
-                    type="button"
-                    className="dash-btn-quiet dash-btn-sm"
-                    onClick={() => setPage((p) => p + 1)}
-                    disabled={records.page >= records.last_page}
-                  >
-                    Next &rarr;
-                  </button>
-                </div>
-              </>
+              <DataTable
+                columns={
+                  selectedTile === 'counted'
+                    ? COUNTED_DETAIL_COLUMNS
+                    : selectedTile === 'spread'
+                    ? SPREAD_DETAIL_COLUMNS
+                    : RECORD_DETAIL_COLUMNS
+                }
+                rows={detailRows}
+                rowKey={(row) =>
+                  selectedTile === 'spread'
+                    ? row.group_id
+                    : selectedTile === 'counted'
+                    ? row.category_name
+                    : `${row.source}-${row.source_id}`
+                }
+                initialSortKey={
+                  selectedTile === 'records' || selectedTile === 'transformers'
+                    ? 'recorded_at'
+                    : undefined
+                }
+                emptyMessage={
+                  selectedTile === 'transformers'
+                    ? 'No transformers match the current search.'
+                    : 'No details match the current search.'
+                }
+                maxHeight="560px"
+              />
             )}
-          </>
-        )}
-      </section>
+          </section>
+        )
+      )}
 
       <TransformerDialog
         transformerId={transformerId}
-        onClose={() => setTransformerId(null)}
+        onClose={closeTransformer}
       />
 
       <AddAssetsDialog

@@ -1,0 +1,402 @@
+
+.dashboard-page.ax-page {
+  --ax-ink: #1f1218;
+  --ax-muted: #6b5560;
+  --ax-line: #e8dde2;
+  --ax-tint: #f8eef2;
+  --ax-maroon: #6b002c;
+  --ax-maroon-dark: #54001f;
+  --ax-card: #ffffff;
+}
+
+/* ---------------------------------------------------------
+   Header buttons
+   --------------------------------------------------------- */
+
+.ax-page .dashboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ax-page .ax-add-button {
+  padding: 0.55rem 1.1rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #fff;
+  background: var(--ax-maroon);
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.ax-page .ax-add-button:hover:not(:disabled) {
+  background: var(--ax-maroon-dark);
+}
+
+.ax-page .ax-add-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------
+   Filters: one tidy card, a grid of equal fields,
+   and a footer row for Download / Clear
+   --------------------------------------------------------- */
+
+.ax-page .ax-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.9rem 1rem;
+  align-items: end;
+  margin: 1rem 0;
+  padding: 1.1rem 1.25rem;
+  background: var(--ax-card);
+  border: 1px solid var(--ax-line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 18, 24, 0.04);
+}
+
+.ax-page .ax-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.ax-page .ax-filter > span {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+}
+
+.ax-page .ax-filter select,
+.ax-page .ax-filter input {
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--ax-ink);
+  background: #fff;
+  border: 1px solid #d8c9cf;
+  border-radius: 10px;
+}
+
+.ax-page .ax-filter select:focus,
+.ax-page .ax-filter input:focus {
+  outline: none;
+  border-color: var(--ax-maroon);
+  box-shadow: 0 0 0 3px rgba(107, 0, 44, 0.14);
+}
+
+/* The search box gets more room than a dropdown. */
+.ax-page .ax-filter-grow {
+  grid-column: span 2;
+}
+
+/* Download controls sit on their own row, set apart by a thin line. */
+.ax-page .ax-filter-download {
+  grid-column: span 2;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--ax-line);
+}
+
+.ax-page .ax-filter-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.6rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--ax-line);
+}
+
+.ax-page .ax-filter-actions button {
+  min-height: 40px;
+}
+
+/* The line saying which type is being shown. */
+.ax-page .ax-active-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0.6rem 1rem;
+  font-size: 0.9rem;
+  color: var(--ax-ink);
+  background: var(--ax-tint);
+  border: 1px solid #ecd3dd;
+  border-left: 4px solid var(--ax-maroon);
+  border-radius: 10px;
+}
+
+/* ---------------------------------------------------------
+   Summary cards: five clear tiles, each with a colour bar
+   --------------------------------------------------------- */
+
+.ax-page .summary-cards.ax-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+  margin: 0 0 1.25rem;
+}
+
+.ax-page .summary-cards.ax-totals .summary-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 1rem 1.1rem 1rem 1.25rem;
+  text-align: left;
+  color: var(--ax-ink);
+  background: var(--ax-card);
+  border: 1px solid var(--ax-line);
+  border-left: 5px solid var(--ax-maroon);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 18, 24, 0.04);
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.ax-page .summary-cards.ax-totals .summary-card:hover {
+  box-shadow: 0 8px 22px rgba(31, 18, 24, 0.12);
+  transform: translateY(-1px);
+}
+
+.ax-page .summary-card.accent-1 { border-left-color: #6b002c; }
+.ax-page .summary-card.accent-2 { border-left-color: #b45309; }
+.ax-page .summary-card.accent-3 { border-left-color: #0f766e; }
+.ax-page .summary-card.accent-4 { border-left-color: #1d4ed8; }
+.ax-page .summary-card.accent-5 { border-left-color: #15803d; }
+
+.ax-page .summary-card .summary-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  width: 100%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+}
+
+.ax-page .summary-card .summary-more {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ax-maroon);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.ax-page .summary-card:hover .summary-more {
+  opacity: 1;
+}
+
+.ax-page .summary-card .summary-value {
+  font-size: 1.9rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--ax-ink);
+}
+
+.ax-page .summary-card .ax-unit {
+  font-size: 0.9rem;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ax-muted);
+}
+
+.ax-page .summary-card .summary-hint {
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--ax-muted);
+}
+
+/* ---------------------------------------------------------
+   Main panel: segmented tabs, summary text, tables
+   --------------------------------------------------------- */
+
+.ax-page .ax-main {
+  padding: 1.1rem 1.25rem 1.25rem;
+  background: var(--ax-card);
+  border: 1px solid var(--ax-line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 18, 24, 0.04);
+}
+
+.ax-page .register-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.ax-page .register-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.ax-page .register-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: #f3e9ed;
+  border-radius: 12px;
+}
+
+.ax-page .register-tab {
+  padding: 0.45rem 0.95rem;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ax-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.ax-page .register-tab:hover {
+  color: var(--ax-ink);
+}
+
+.ax-page .register-tab.is-active {
+  color: var(--ax-maroon);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(31, 18, 24, 0.16);
+}
+
+.ax-page .register-summary {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ax-muted);
+}
+
+/* The explanatory line under the tabs: a calm note, not body text. */
+.ax-page .ax-view-hint {
+  margin: 0 0 1rem;
+  padding: 0.7rem 1rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ax-muted);
+  background: #faf6f8;
+  border-left: 3px solid #e3c9d4;
+  border-radius: 8px;
+}
+
+/* ---------------------------------------------------------
+   Tables
+   --------------------------------------------------------- */
+
+.ax-page .depot-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ax-page .depot-table thead th {
+  padding: 0.65rem 0.8rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ax-muted);
+  background: #faf6f8;
+  border-bottom: 1px solid var(--ax-line);
+}
+
+.ax-page .depot-table tbody td {
+  padding: 0.7rem 0.8rem;
+  font-size: 0.92rem;
+  vertical-align: middle;
+  color: var(--ax-ink);
+  border-bottom: 1px solid #f1e8ec;
+}
+
+.ax-page .depot-table tbody tr:hover td {
+  background: var(--ax-tint);
+}
+
+.ax-page .depot-name {
+  display: block;
+  font-weight: 700;
+  color: var(--ax-ink);
+}
+
+.ax-page .depot-code {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.78rem;
+  color: var(--ax-muted);
+}
+
+.ax-page .numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------
+   Pager
+   --------------------------------------------------------- */
+
+.ax-page .ax-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1rem;
+  font-size: 0.88rem;
+  color: var(--ax-muted);
+}
+
+/* ---------------------------------------------------------
+   Smaller screens
+   --------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .ax-page .ax-filters {
+    grid-template-columns: 1fr;
+    padding: 1rem;
+  }
+
+  .ax-page .ax-filter-grow,
+  .ax-page .ax-filter-download {
+    grid-column: auto;
+  }
+
+  .ax-page .summary-cards.ax-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+
+  .ax-page .summary-card .summary-value {
+    font-size: 1.5rem;
+  }
+
+  .ax-page .register-tabs {
+    width: 100%;
+  }
+
+  .ax-page .register-tab {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
+
+@media (max-width: 420px) {
+  .ax-page .summary-cards.ax-totals {
+    grid-template-columns: 1fr;
+  }
+}

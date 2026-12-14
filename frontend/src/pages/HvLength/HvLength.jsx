@@ -2,30 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import axiosClient from '../../api/axiosClient';
-import DataTable from '../Dashboard/Components/DataTable';
-import { toArray, num, pick, formatNumber, readUnits, readKva } from '../Dashboard/Components/data';
-import NetworkRegister from '../Dashboard/Components/NetworkRegister';
-import { downloadFromApi } from '../Dashboard/Components/fileTransfer';
-import NotificationBell from '../Dashboard/Components/NotificationBell';
-import { useCurrentUser, canWriteNetwork } from '../Dashboard/Components/session';
+import DataTable from '../../components/Components/DataTable';
+import { toArray, num, pick, formatNumber, readTransformerRecords, readKva } from '../../components/Components/data';
+import NetworkRegister from '../../components/Components/NetworkRegister';
+import { downloadFromApi } from '../../components/Components/fileTransfer';
+import NotificationBell from '../../components/Components/NotificationBell';
+import GlobalSearch from '../../components/Components/GlobalSearch';
+import { useCurrentUser, canWriteNetwork } from '../../components/Components/session';
 
 import edlMark from '../Auth/edl-mark.png';
 
 import '../Dashboard/Dashbord.css';
 import './hv-length.css';
-
-/*
- * HV line length, at whichever level you ask for.
- *
- * Everything comes from /network/hv-length, which reads the CSC share
- * view rather than the register directly. That matters: a segment
- * crossing a boundary contributes only its own portion to each CSC and
- * each area, so province, area and CSC totals all reconcile to the same
- * 3,441.31 km instead of drifting apart as the grouping changes.
- *
- * The filters narrow one query rather than switching between different
- * ones, so a number never changes meaning depending on what is selected.
- */
 
 const LEVELS = [
   { key: 'province', label: 'Province' },
@@ -34,14 +22,15 @@ const LEVELS = [
   { key: 'feeder', label: 'Feeder' },
 ];
 
+const GIS_LENGTH = { key: 'total_km', label: 'GIS length km', numeric: true, decimals: 3, total: 'sum', share: true };
+
 const COLUMNS = {
   province: [
     { key: 'group_name', label: 'Province' },
     { key: 'csc_count', label: 'CSCs', numeric: true },
     { key: 'feeder_count', label: 'Feeders', numeric: true },
     { key: 'segment_count', label: 'Segments', numeric: true },
-    { key: 'total_km', label: 'HV length km', numeric: true, decimals: 3, total: 'sum', share: true },
-    { key: 'mean_km', label: 'Mean km', numeric: true, decimals: 3 },
+    GIS_LENGTH,
     { key: 'longest_km', label: 'Longest km', numeric: true, decimals: 3 },
   ],
   area: [
@@ -50,28 +39,25 @@ const COLUMNS = {
     { key: 'feeder_count', label: 'Feeders', numeric: true },
     { key: 'segment_count', label: 'Segments', numeric: true },
     { key: 'crossing_count', label: 'Crossing', numeric: true },
-    { key: 'total_km', label: 'HV length km', numeric: true, decimals: 3, total: 'sum', share: true },
-    { key: 'mean_km', label: 'Mean km', numeric: true, decimals: 3 },
+    GIS_LENGTH,
   ],
   csc: [
     { key: 'group_name', label: 'CSC', render: (r) => nameCell(r) },
     { key: 'feeder_count', label: 'Feeders', numeric: true },
     { key: 'segment_count', label: 'Segments', numeric: true },
     { key: 'crossing_count', label: 'Crossing', numeric: true },
-    { key: 'total_km', label: 'HV length km', numeric: true, decimals: 3, total: 'sum', share: true },
-    { key: 'mean_km', label: 'Mean km', numeric: true, decimals: 3 },
+    GIS_LENGTH,
     { key: 'longest_km', label: 'Longest km', numeric: true, decimals: 3 },
   ],
   feeder: [
     { key: 'group_name', label: 'Feeder', render: (r) => nameCell(r) },
     { key: 'csc_count', label: 'CSCs crossed', numeric: true },
     { key: 'segment_count', label: 'Segments', numeric: true },
-    { key: 'total_km', label: 'HV length km', numeric: true, decimals: 3, total: 'sum', share: true },
-    { key: 'mean_km', label: 'Mean km', numeric: true, decimals: 3 },
+    GIS_LENGTH,
   ],
 };
 
-/* What the line is built from. "3,596 km of HV line" does not tell a
+/* What the line is built from. "3,596 km of MV line" does not tell a
    planner what to order; "1,204 km of Raccoon, 890 of Weasel" does.
    Counted on distinct segments server-side, so a run crossing a boundary
    does not have its conductor counted once per CSC. */
@@ -110,6 +96,9 @@ function nameCell(row) {
 
 const EMPTY_FILTERS = { provinceId: '', areaId: '', cscId: '', voltage: '' };
 
+// Breakdown tables: down to the bottom of the screen (see hv-length.css).
+const HV_TABLE_HEIGHT = 'max(260px, calc(100vh - 414px))';
+
 const HvLength = () => {
   const navigate = useNavigate();
 
@@ -138,13 +127,16 @@ const HvLength = () => {
   /* ------------------------------------------------ the full register
      Moved here from the dashboard, whose bottom card now describes a
      place instead. Every row, every level, with Report, Import and
-     + HV Length. */
+     + Length. */
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const registerRef = useRef(null);
   const [depotSummary, setDepotSummary] = useState([]);
   const [lineByCsc, setLineByCsc] = useState([]);
   const [registerVersion, setRegisterVersion] = useState(0);
+  // A tab to open in the register from a link on this page; a new object
+  // each time, so the same link works again after switching away.
+  const [jumpFocus, setJumpFocus] = useState(null);
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
@@ -174,7 +166,7 @@ const HvLength = () => {
       code: pick(r, 'csc_code') || '',
       name: pick(r, 'csc_name') || 'Unknown',
       area: pick(r, 'area_name') || '',
-      transformers: readUnits(r),
+      transformers: readTransformerRecords(r),
       kva: readKva(r),
       networkKm: num(km.get(String(pick(r, 'csc_id')))),
       csc_id: pick(r, 'csc_id'),
@@ -329,10 +321,14 @@ const HvLength = () => {
           <img src={edlMark} alt="" className="dashboard-logo" width={32} height={32} />
 
           <div className="dashboard-titles">
-            <h1>HV Length</h1>
+            <h1>Length</h1>
             <p>CEB Uva Province &middot; province, area, CSC and feeder</p>
           </div>
         </div>
+
+        {/* Search anything: transformers, switchgear, segments, CSCs,
+            areas, feeders and assets. Same bar as the dashboard. */}
+        <GlobalSearch />
 
         <div className="dashboard-actions">
           {/* Access requests reach an administrator on every page, not
@@ -361,11 +357,11 @@ const HvLength = () => {
             disabled={!mayWrite}
             title={
               mayWrite
-                ? 'Record a length of HV line'
+                ? 'Record a length of line'
                 : 'Your role does not allow recording line. An administrator can widen your access.'
             }
           >
-            + HV Length
+            + Length
           </button>
 
           <button
@@ -502,13 +498,13 @@ const HvLength = () => {
           title="Break this down by conductor type"
         >
           <span className="summary-label">
-            HV Length
+            GIS length
             <span className="summary-more" aria-hidden="true">
               {panel === 'conductors' ? 'Shown below' : 'By conductor →'}
             </span>
           </span>
           <span className="summary-value">
-            {formatNumber(num(totals?.total_km), 2)} km
+            {totals ? `${formatNumber(num(totals.total_km), 2)} km` : '…'}
           </span>
           <span className="summary-hint">
             {conductors.length > 0
@@ -534,7 +530,7 @@ const HvLength = () => {
             </span>
           </span>
           <span className="summary-value">
-            {formatNumber(num(totals?.distinct_segments))}
+            {totals ? formatNumber(num(totals.distinct_segments)) : '…'}
           </span>
           <span className="summary-hint">
             {num(totals?.crossing_count) > 0
@@ -568,7 +564,8 @@ const HvLength = () => {
                 {level === tile.key ? 'Shown below' : 'Group by →'}
               </span>
             </span>
-            <span className="summary-value">{formatNumber(num(tile.value))}</span>
+            {/* "…" until the figures arrive: a 0 here read as "nothing recorded". */}
+            <span className="summary-value">{totals ? formatNumber(num(tile.value)) : '…'}</span>
             <span className="summary-hint">{tile.hint}</span>
           </button>
         ))}
@@ -619,24 +616,41 @@ const HvLength = () => {
             {error && <div className="register-error">{error}</div>}
 
             {loading && !data ? (
-              <div className="chart-empty">Loading HV length...</div>
+              <div className="chart-empty">Loading length...</div>
             ) : (
-              <DataTable
-                columns={COLUMNS[level]}
-                rows={data?.rows || []}
-                rowKey={(r) => `${level}-${r.group_id}`}
-                initialSortKey="total_km"
-                footerLabel="Total"
-                emptyMessage="Nothing matches these filters."
-                isRowMuted={(r) => num(r.total_km) === 0}
-                onRowClick={level === 'feeder' ? undefined : drillInto}
-                rowTitle={
-                  level === 'feeder'
-                    ? undefined
-                    : (r) => `Open ${r.group_name || 'this place'}`
-                }
-                maxHeight={360}
-              />
+              <>
+                <DataTable
+                  columns={COLUMNS[level]}
+                  rows={data?.rows}
+                  rowKey={(r) => `${level}-${r.group_id}`}
+                  initialSortKey="total_km"
+                  footerLabel="Total"
+                  emptyMessage="Nothing matches these filters."
+                  isRowMuted={(r) => num(r.total_km) === 0}
+                  onRowClick={level === 'feeder' ? undefined : drillInto}
+                  rowTitle={
+                    level === 'feeder'
+                      ? undefined
+                      : (r) => `Open ${r.group_name || 'this place'}`
+                  }
+                  maxHeight={HV_TABLE_HEIGHT}
+                />
+                <div className="hv-gis-foot">
+                  {mayWrite && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => {
+                        setPanel('register');
+                        setJumpFocus({ view: 'segments', search: '' });
+                        registerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                    >
+                      Add or edit lengths &rarr;
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </>
         ) : null}
@@ -651,20 +665,32 @@ const HvLength = () => {
               length&rdquo;.
             </div>
           ) : (
-            <DataTable
-              columns={CONDUCTOR_COLUMNS}
-              rows={conductors}
-              rowKey={(r) => r.asset_type_id}
-              initialSortKey="quantity"
-              footerLabel="All conductor"
-              emptyMessage="No conductor recorded."
-              maxHeight={360}
-            />
+            <>
+              <DataTable
+                columns={CONDUCTOR_COLUMNS}
+                rows={conductors}
+                rowKey={(r) => r.asset_type_id}
+                initialSortKey="quantity"
+                footerLabel="All conductor"
+                emptyMessage="No conductor recorded."
+                maxHeight={HV_TABLE_HEIGHT}
+              />
+              {/* Why this total is so far below the Length tile. */}
+              {num(totals?.item_segment_count) < num(totals?.distinct_segments) && (
+                <p className="gis-coverage">
+                  Only {formatNumber(num(totals?.item_segment_count))} of{' '}
+                  {formatNumber(num(totals?.distinct_segments))} segments have anything
+                  recorded on them, so this table covers those segments only. The
+                  Length tile adds up the length of all{' '}
+                  {formatNumber(num(totals?.distinct_segments))}.
+                </p>
+              )}
+            </>
           )
         ) : null}
 
         {/* Kept mounted and hidden rather than unmounted, for two
-            reasons: the header's "+ HV Length" needs it there to open
+            reasons: the header's "+ Length" needs it there to open
             its dialog, and switching tabs would otherwise throw away
             whatever was typed in the register's search box. */}
         <div hidden={panel !== 'register'}>
@@ -672,7 +698,7 @@ const HvLength = () => {
             openAddSignal={addSignal}
             cscSummaryRows={cscSummaryRows}
             onToast={setNotice}
-            focus={registerFocus}
+            focus={jumpFocus || registerFocus}
             dataVersion={registerVersion}
             onDataChanged={() => {
               setRegisterVersion((v) => v + 1);

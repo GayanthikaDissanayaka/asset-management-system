@@ -48,7 +48,7 @@ class TransformerImportController extends Controller
         'free_wayleave_km', 'wayleave_distance_km', 'total_distance_km',
     ];
 
-    private const IDENTIFIERS = ['old_sin_no', 'new_sin_no', 'transformer_no'];
+    private const IDENTIFIERS = ['new_sin_no', 'transformer_no'];
 
     private const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'POOR', 'FAULTY', 'UNKNOWN'];
 
@@ -68,7 +68,7 @@ class TransformerImportController extends Controller
 
         $existing = DB::table('transformers')->get([
             'transformer_id', 'csc_id', 'asset_type_id',
-            'old_sin_no', 'new_sin_no', 'transformer_no', 'substation_name',
+            'new_sin_no', 'transformer_no', 'substation_name',
             'transformer_type', 'capacity_kva', 'manufacturer',
             'fly_length_km', 'combined_fly_length_km', 'free_wayleave_km',
             'wayleave_distance_km', 'total_distance_km', 'condition_status', 'remarks',
@@ -77,7 +77,7 @@ class TransformerImportController extends Controller
         $bySin    = [];
         $bySerial = [];
         foreach ($existing as $t) {
-            foreach (['old_sin_no', 'new_sin_no'] as $c) {
+            foreach (['new_sin_no'] as $c) {
                 $k = Reader::idKey($t->$c);
                 if ($k !== '') {
                     $bySin[$k] ??= $t;
@@ -197,7 +197,7 @@ class TransformerImportController extends Controller
                 }
 
                 $match = null;
-                foreach (['old_sin_no', 'new_sin_no'] as $c) {
+                foreach (['new_sin_no'] as $c) {
                     if (! $match && isset($v[$c])) {
                         $match = $bySin[Reader::idKey($v[$c])] ?? null;
                     }
@@ -412,7 +412,7 @@ class TransformerImportController extends Controller
             return [(string) $sheetPlace['csc_id'], 'sheet name'];
         }
 
-        foreach (['old_sin_no', 'new_sin_no'] as $c) {
+        foreach (['new_sin_no'] as $c) {
             $prefix = $this->prefix($v[$c] ?? '');
             if ($prefix !== '' && isset($prefixCsc[$prefix])) {
                 return [$prefixCsc[$prefix], "SIN prefix {$prefix}"];
@@ -432,7 +432,7 @@ class TransformerImportController extends Controller
     {
         $counts = [];
         foreach ($existing as $t) {
-            foreach (['old_sin_no', 'new_sin_no'] as $c) {
+            foreach (['new_sin_no'] as $c) {
                 $p = $this->prefix($t->$c);
                 if ($p !== '') {
                     $counts[$p][$t->csc_id] = ($counts[$p][$t->csc_id] ?? 0) + 1;

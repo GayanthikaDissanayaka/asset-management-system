@@ -1,0 +1,360 @@
+/* ==========================================================
+   Find on the map  (FindOnMap.jsx)
+   Search box, results list and the detail pop-up.
+
+   Import this AFTER the page's other CSS so it wins:
+     import './findonmap.css';
+   ========================================================== */
+
+/* ---------- search box ---------- */
+
+.lp-find {
+  position: relative;            /* the results list hangs from this */
+}
+
+.lp-find .lp-find-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.lp-find .lp-find-field > span {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6b5560;
+}
+
+.lp-find .lp-find-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.7rem 0.85rem;
+  font: inherit;
+  font-size: 0.95rem;
+  color: #1f1218;
+  background: #fff;
+  border: 1px solid #d8c9cf;
+  border-radius: 10px;
+}
+
+.lp-find .lp-find-field input:focus {
+  outline: none;
+  border-color: #6b002c;
+  box-shadow: 0 0 0 3px rgba(107, 0, 44, 0.15);
+}
+
+.lp-find .lp-find-hint {
+  display: block;
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: #6b5560;
+}
+
+.lp-find .lp-find-hint.is-error {
+  color: #b42318;
+}
+
+/* ---------- results list ---------- */
+
+.lp-find .lp-find-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin: 0.35rem 0 0;
+  padding: 0.25rem;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #e3d6db;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(31, 18, 24, 0.18);
+}
+
+.lp-find .lp-find-results li {
+  margin: 0;
+}
+
+.lp-find .lp-find-results button {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  font: inherit;
+  color: #1f1218;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.lp-find .lp-find-results button:hover,
+.lp-find .lp-find-results button:focus-visible {
+  background: #f8eef2;
+  outline: none;
+}
+
+.lp-find .lp-find-results strong {
+  font-size: 0.95rem;
+}
+
+.lp-find .lp-find-results button > span {
+  min-width: 0;
+  font-size: 0.82rem;
+  color: #6b5560;
+  overflow-wrap: anywhere;
+}
+
+.lp-find .lp-find-empty {
+  padding: 0.7rem;
+  font-size: 0.9rem;
+  color: #6b5560;
+}
+
+/* ---------- kind badge (Transformer / Switch / Feeder / Segment) ---------- */
+
+.lp-find-kind {
+  display: inline-block;
+  padding: 0.18rem 0.6rem;
+  font-style: normal;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.lp-find-kind.is-transformer { color: #1d4ed8; background: #e3ecff; }
+.lp-find-kind.is-switchgear  { color: #92400e; background: #fdecc8; }
+.lp-find-kind.is-feeder      { color: #166534; background: #dcf5e3; }
+.lp-find-kind.is-segment     { color: #6b002c; background: #f8e3eb; }
+
+/* ---------- pop-up ---------- */
+
+.lp-find-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1.5rem 1rem;
+  overflow-y: auto;
+  background: rgba(31, 18, 24, 0.55);
+}
+
+.lp-find-dialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 620px;
+  margin: auto 0;
+  padding: 1.25rem 1.5rem 1.5rem;
+  color: #1f1218;
+  background: #fff;
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
+.lp-find-dialog header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.lp-find-dialog header h2 {
+  margin: 0.45rem 0 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: #6b002c;
+  overflow-wrap: anywhere;
+}
+
+.lp-find-dialog .lp-find-close {
+  flex: 0 0 auto;
+  width: 2.2rem;
+  height: 2.2rem;
+  padding: 0;
+  font-size: 1.6rem;
+  line-height: 1;
+  color: #6b5560;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.lp-find-dialog .lp-find-close:hover {
+  background: #f3e9ed;
+}
+
+/* ---------- detail fields (two columns, one label over one value) ---------- */
+
+.lp-find-dialog .lp-find-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1.5rem;
+  margin: 0 0 1.25rem;
+}
+
+.lp-find-dialog .lp-find-details > div {
+  min-width: 0;
+}
+
+.lp-find-dialog .lp-find-details dt {
+  margin: 0 0 0.15rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6b5560;
+}
+
+.lp-find-dialog .lp-find-details dd {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  color: #1f1218;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- "On N segments" heading ---------- */
+
+.lp-find-dialog h3 {
+  margin: 0 0 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6b5560;
+}
+
+.lp-find-dialog .lp-find-actions {
+  margin: 0 0 1.25rem;
+}
+
+/* ---------- segment cards ---------- */
+
+.lp-find-dialog .lp-find-segments {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The card is a wrapping row: details on the left, button on the right.
+   When there is not enough room the button drops under the text. */
+.lp-find-dialog .lp-find-segments li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  background: #fff;
+  border: 1px solid #e8dde2;
+  border-radius: 12px;
+}
+
+.lp-find-dialog .lp-find-segments li > span {
+  flex: 1 1 220px;               /* never squeezed into a thin column */
+  min-width: 0;
+}
+
+.lp-find-dialog .lp-find-segments strong {
+  display: block;
+  font-size: 1.05rem;
+  color: #1f1218;
+}
+
+.lp-find-dialog .lp-find-segments small {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #6b5560;
+  overflow-wrap: break-word;     /* wraps between words, not letter by letter */
+}
+
+/* ---------- buttons inside the pop-up ----------
+   .open-map-button is shared with the rest of the page, so the layout
+   fixes are scoped to the pop-up only. */
+
+.lp-find-dialog .open-map-button {
+  position: static;
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.6rem 1.2rem;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #fff;
+  white-space: nowrap;
+  background: #6b002c;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.lp-find-dialog .open-map-button:hover:not(:disabled) {
+  background: #54001f;
+}
+
+.lp-find-dialog .open-map-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- phones ---------- */
+
+@media (max-width: 560px) {
+  .lp-find-overlay {
+    padding: 0.75rem 0.5rem;
+  }
+
+  .lp-find-dialog {
+    padding: 1rem;
+    border-radius: 14px;
+  }
+
+  .lp-find-dialog .lp-find-details {
+    grid-template-columns: 1fr;
+    gap: 0.7rem;
+  }
+
+  /* Button takes the full width of the card, under the text. */
+  .lp-find-dialog .lp-find-segments li > span {
+    flex-basis: 100%;
+  }
+
+  .lp-find-dialog .lp-find-segments .open-map-button {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .lp-find .lp-find-results button {
+    grid-template-columns: auto 1fr;
+  }
+
+  .lp-find .lp-find-results button > span {
+    grid-column: 1 / -1;
+  }
+}

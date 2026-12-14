@@ -4,18 +4,19 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Support\PlaceResolver;
+use App\Support\SegmentGis;
 use App\Support\SheetReader;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use App\Support\IdSequence;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 /**
  * Loading segments from an uploaded spreadsheet.
  *
- * Its own file because it writes to the register -- segment_register,
- * segment_csc and segment_asset. Read-only spreadsheet work (exports,
- * reports, the template) stays in SpreadsheetController.
+ * Its own file because it writes uploaded segments to the live `segments`
+ * table and stores linked quantities as rows in `assets`.
  *
  * TAKE WHAT IS WANTED, IGNORE THE REST. SheetReader finds the heading row
  * wherever it is and recognises each column under the names people use,
@@ -41,9 +42,8 @@ class SegmentImportController extends Controller
      *   File      frontend/src/pages/Dashboard/Components/ImportDialog.jsx
      *   Route     POST /api/network/import
      *
-     * Writes the SAME THREE TABLES as POST /api/network/segments —
-     * segment_register, segment_csc and segment_asset — row by row from
-     * the uploaded sheet instead of from a form. The one difference:
+     * Writes the same live tables as POST /api/network/segments, row by
+     * row from the uploaded sheet instead of from a form. The one difference:
      *
      *     source_file      <- the uploaded file's NAME, where a form
      *                         entry writes the fixed 'dashboard-entry'.
@@ -200,6 +200,7 @@ class SegmentImportController extends Controller
                 'feeder_id' => null,
                 'voltage'   => '33kV',
                 'remarks'   => null,
+                'gis'       => null,
                 'first_row' => $lineNo,
             ];
             $g = &$groups[$code];
@@ -207,6 +208,26 @@ class SegmentImportController extends Controller
             $cscId = (string) $place['csc_id'];
             $g['portions'][$cscId] = ($g['portions'][$cscId] ?? 0)
                 + $this->numeric($raw[$col['length_km'] ?? -1] ?? null);
+
+            // GIS length is the whole segment's, given once. A value that
+            // fails the rules, or disagrees with one already read for this
+            // segment, is reported and left out; the segment still loads.
+            $gisText = $cell($raw, 'gis_length_km');
+            if ($gisText !== '') {
+                $gisProblem = $this->gisProblem($gisText);
+                $gis = $gisProblem === null ? SegmentGis::normalise($gisText) : null;
+
+                if ($gisProblem !== null) {
+                    $warnings[] = ['row' => $lineNo, 'message' => "GIS length '{$gisText}' was not loaded: {$gisProblem}"];
+                } elseif ($g['gis'] !== null && abs($g['gis'] - $gis) > 0.0005) {
+                    $warnings[] = [
+                        'row'     => $lineNo,
+                        'message' => "Segment {$code} was given two GIS lengths ({$g['gis']} and {$gis} km); the first was kept.",
+                    ];
+                } else {
+                    $g['gis'] = $gis;
+                }
+            }
 
             if ($feederId !== null && $g['feeder_id'] === null) {
                 $g['feeder_id'] = $feederId;
@@ -238,6 +259,14 @@ class SegmentImportController extends Controller
                 'row'     => $sheet['header_row'],
                 'message' => 'No length column was found, so segments were loaded with 0 km. '
                     . "Head a column 'Length (km)' to load lengths.",
+            ];
+        }
+
+        if (isset($col['gis_length_km']) && ! SegmentGis::exists()) {
+            $warnings[] = [
+                'row'     => $sheet['header_row'],
+                'message' => 'The GIS length column was not loaded: the database has no place for it yet. '
+                    . 'Run database/sql/add_segment_gis_length.sql, then import again.',
             ];
         }
 
@@ -278,6 +307,114 @@ class SegmentImportController extends Controller
     /* ============================== WRITE ============================= */
 
     private function write(array $groups): array
+    {
+        $created = 0;
+        $skipped = [];
+
+        DB::transaction(function () use ($groups, &$created, &$skipped) {
+            $types = DB::table('asset_types')
+                ->get(['asset_type_id', 'type_code', 'unit_of_measure'])
+                ->keyBy('asset_type_id');
+
+            foreach ($groups as $g) {
+                arsort($g['portions']);
+                $primaryCscId = (string) array_key_first($g['portions']);
+                $totalKm = round(array_sum($g['portions']), 4);
+                $code = trim((string) $g['code']);
+
+                if (empty($g['feeder_id']) || strlen($code) > 30
+                    || strlen((string) ($g['remarks'] ?? '')) > 500) {
+                    $skipped[] = [
+                        'row' => $g['first_row'],
+                        'code' => $code,
+                        'message' => empty($g['feeder_id'])
+                            ? 'A feeder is required by the live segments table.'
+                            : (strlen($code) > 30
+                                ? 'The segment code exceeds the 30-character database limit.'
+                                : 'Remarks exceed the 500-character database limit.'),
+                    ];
+                    continue;
+                }
+
+                if (DB::table('segments')->where('segment_code', $code)->exists()) {
+                    $skipped[] = [
+                        'row' => $g['first_row'],
+                        'code' => $code,
+                        'message' => 'That segment code already exists.',
+                    ];
+                    continue;
+                }
+
+                $cscCodes = DB::table('csc_depots')
+                    ->whereIn('csc_id', array_keys($g['portions']))
+                    ->pluck('csc_code', 'csc_id');
+                $otherCscs = collect(array_keys($g['portions']))
+                    ->reject(fn ($id) => (string) $id === $primaryCscId)
+                    ->map(fn ($id) => (string) ($cscCodes[$id] ?? $id));
+                if (strlen($otherCscs->implode(',')) > 60) {
+                    $skipped[] = [
+                        'row' => $g['first_row'],
+                        'code' => $code,
+                        'message' => 'Additional CSC codes exceed the live database limit.',
+                    ];
+                    continue;
+                }
+                $ownerCode = $cscCodes[$primaryCscId];
+                $segmentNo = IdSequence::next('segments');
+
+                DB::table('segments')->insert([
+                    'segment_no' => $segmentNo,
+                    'segment_code' => $code,
+                    'csc_id' => $primaryCscId,
+                    'also_in_cscs' => $otherCscs->isEmpty() ? null : $otherCscs->implode(','),
+                    'feeder_id' => $g['feeder_id'],
+                    'length_km' => $totalKm,
+                    'voltage_level' => $g['voltage'],
+                    'status' => 'ACTIVE',
+                    'remarks' => $g['remarks'] ?? null,
+                    'source_file' => 'excel-import',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ] + (SegmentGis::exists() ? ['gis_length_km' => $g['gis']] : []));
+
+                foreach ($g['items'] as $typeId => $quantity) {
+                    $type = $types[$typeId] ?? null;
+                    if ($type === null || (float) $quantity <= 0) {
+                        continue;
+                    }
+
+                    $assetId = IdSequence::next('assets');
+                    $prefix = substr($ownerCode . '-' . $type->type_code, 0, 33) . '-';
+                    $lastCode = DB::table('assets')
+                        ->where('asset_code', 'like', $prefix . '%')
+                        ->orderByDesc('asset_code')
+                        ->value('asset_code');
+                    $next = $lastCode ? ((int) substr($lastCode, strlen($prefix))) + 1 : 1;
+
+                    DB::table('assets')->insert([
+                        'asset_id' => $assetId,
+                        'asset_code' => $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT),
+                        'asset_type_id' => $typeId,
+                        'csc_id' => $primaryCscId,
+                        'segment_id' => $segmentNo,
+                        'quantity' => round($quantity, 3),
+                        'unit_of_measure' => $type->unit_of_measure,
+                        'condition_status' => 'UNKNOWN',
+                        'status' => 'ACTIVE',
+                        'remarks' => $g['remarks'] ?? null,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+
+                $created++;
+            }
+        });
+
+        return [$created, $skipped];
+    }
+
+    private function legacyWrite(array $groups): array
     {
         $created = 0;
         $skipped = [];
@@ -430,6 +567,21 @@ class SegmentImportController extends Controller
             in_array($digits, ['400', '0.4'], true) => '400V',
             default                                 => false,
         };
+    }
+
+    /**
+     * Why a GIS length cell cannot be loaded, or null when it can. The
+     * same rules as the form (SegmentGis::rules), in sentence form.
+     */
+    private function gisProblem(string $text): ?string
+    {
+        $validator = Validator::make(
+            ['gis_length_km' => trim($text)],
+            ['gis_length_km' => SegmentGis::rules()],
+            SegmentGis::messages()
+        );
+
+        return $validator->fails() ? $validator->errors()->first('gis_length_km') : null;
     }
 
     private function numeric($value): float

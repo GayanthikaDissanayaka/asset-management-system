@@ -239,6 +239,13 @@
 .ax-detail-dialog { max-width: 880px; }
 .ax-add-dialog    { max-width: 940px; }
 
+/* Never taller than the screen: the header and Cancel / Save stay put and
+   only the body scrolls. dvh follows a phone's moving address bar. */
+.dialog.ax-add-dialog {
+  max-height: min(90vh, 820px);
+  max-height: min(90dvh, 820px);
+}
+
 .ax-detail-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -372,14 +379,39 @@
   margin: 0 0 10px;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: 14px;
 }
+
+/* auth.css gives every .field a 17px bottom margin (meant for the sign-in
+   form; one bundle carries it here). Inside a row it pushed the × below
+   the inputs, so it is taken off and the row gap above spaces the lines. */
+.ax-add-row > .field { margin-bottom: 0; }
 
 .ax-add-row {
   display: grid;
   grid-template-columns: 1fr 1.3fr 0.85fr 0.8fr auto;
   gap: 9px;
   align-items: start;
+}
+
+/* A Pole Line / Tower Line line: Voltage and Conductor join the row. */
+.ax-add-row.has-line {
+  grid-template-columns: 1fr 1fr 0.65fr 1.3fr 0.85fr 0.85fr auto;
+}
+
+/* Stands where the conductor dropdown would be, for a voltage with none. */
+.ax-line-hint {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--dash-ink-soft);
+  background: #F8EEF2;
+  border: 1px dashed #D9BCC8;
+  border-radius: 8px;
 }
 
 .ax-qty-input {
@@ -469,7 +501,8 @@
 @media (max-width: 1180px) {
   .ax-totals { grid-template-columns: repeat(3, 1fr); }
   .ax-filter-actions { margin-left: 0; }
-  .ax-add-row { grid-template-columns: 1fr 1fr; }
+  .ax-add-row,
+  .ax-add-row.has-line { grid-template-columns: 1fr 1fr; }
   .ax-row-remove { grid-column: 2; justify-self: end; }
 }
 
@@ -478,7 +511,8 @@
   .ax-filter { flex: 1 1 100%; }
   .ax-filter select,
   .ax-filter input { min-width: 0; width: 100%; }
-  .ax-add-row { grid-template-columns: 1fr; }
+  .ax-add-row,
+  .ax-add-row.has-line { grid-template-columns: 1fr; }
   .ax-row-remove { grid-column: 1; }
 }
 
@@ -500,16 +534,29 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 8px 10px;
-  padding: 10px 12px;
-  background: #FFF9E0;
-  border: 1px solid #F0E3A8;
-  border-left: 3px solid #EDA100;
-  border-radius: 8px;
+  padding: 12px 14px;
+  background: #F8EEF2;
+  border: 1px solid #E3C9D4;
+  border-left: 4px solid var(--dash-maroon);
+  border-radius: 10px;
+}
+
+/* Labels and inputs strong enough to read against the tint; the pale
+   yellow this replaced left white inputs nearly invisible. */
+.dialog .ax-tx-fields .field > span {
+  color: var(--dash-maroon);
+}
+
+.dialog .ax-tx-fields .field select,
+.dialog .ax-tx-fields .field input {
+  border-color: #C9B1BC;
+  background: #FFFFFF;
 }
 
 .ax-tx-note {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 11.5px;
-  color: var(--dash-ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dash-ink);
 }

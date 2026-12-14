@@ -1,20 +1,25 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 
-// All five auth screens come from ONE file.
+// Authentication screens are defined in one file.
 import {
   Welcome,
+  ForgotPassword,
   Login,
   Register,
-  ForgotPassword,
   ResetPassword,
+  SetNewPassword,
 } from './pages/Auth/auth';
 
 import Dashboard from './pages/Dashboard/Dashboard';
 import HvLength from './pages/HvLength/HvLength';
 import AssetsPage from './pages/Assets/AssetsPage';
 import ReportsPage from './pages/Reports/ReportsPage';
+import SegmentsPage from './pages/Segments/SegmentsPage';
+import LinePetrol from './pages/LinePetrol/LinePetrol';
 import ProtectedRoute from './components/ProtectedRoute';
+import AdminUsers from './pages/Admin/AdminUsers';
+import axiosClient from './api/axiosClient';
 
 // Styles for the status pages below. Auth.jsx imports this too; importing
 // the same stylesheet twice is harmless, webpack includes it once.
@@ -91,8 +96,81 @@ const ServerError = () => (
   />
 );
 
+function SignOutButton() {
+  const [error, setError] = useState('');
+
+  const logout = async () => {
+    try {
+      await axiosClient.post('/auth/logout');
+      localStorage.removeItem('ceb_token');
+      localStorage.removeItem('ceb_user');
+      sessionStorage.removeItem('ceb_token');
+      sessionStorage.removeItem('ceb_user');
+      window.location.assign(`${process.env.PUBLIC_URL || ''}/`);
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || 'Could not sign out. Please try again.');
+    }
+  };
+
+  return (
+    <>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <button className="auth-submit" type="button" onClick={logout}>Sign out</button>
+    </>
+  );
+}
+
+function RoleDashboard({ title, description }) {
+  return (
+    <main className="auth-main" style={{ minHeight: '100vh' }}>
+      <section className="auth-card">
+        <h1>{title}</h1>
+        <p className="sub">{description}</p>
+        <SignOutButton />
+      </section>
+    </main>
+  );
+}
+
+function GuestDashboard() {
+  const [stats, setStats] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    axiosClient.get('/public/stats')
+      .then(({ data }) => {
+        if (active) setStats(data);
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.message || 'Could not load the public summary.');
+      });
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <main className="auth-main" style={{ minHeight: '100vh' }}>
+      <section className="auth-card">
+        <h1>Guest dashboard</h1>
+        <p className="sub">Public, read-only province summary.</p>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        {!stats && !error && <p role="status">Loading summary...</p>}
+        {stats && (
+          <dl>
+            <dt>Areas</dt><dd>{stats.area_count}</dd>
+            <dt>Consumer service centres</dt><dd>{stats.csc_count}</dd>
+            <dt>Transformers</dt><dd>{stats.transformer_count}</dd>
+            <dt>Asset types</dt><dd>{stats.asset_type_count}</dd>
+          </dl>
+        )}
+        <SignOutButton />
+      </section>
+    </main>
+  );
+}
+
 const App = () => (
-  <BrowserRouter>
+  <BrowserRouter basename={process.env.PUBLIC_URL}>
     <Routes>
       {/* ---------- public ---------- */}
       <Route path="/" element={<Welcome />} />
@@ -100,6 +178,14 @@ const App = () => (
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route
+        path="/set-new-password"
+        element={
+          <ProtectedRoute allowPasswordSetup>
+            <SetNewPassword />
+          </ProtectedRoute>
+        }
+      />
 
       {/* ---------- protected ---------- */}
       <Route
@@ -111,10 +197,57 @@ const App = () => (
         }
       />
 
+      {[
+        ['/admin/dashboard', ['ADMIN']],
+        ['/ce/dashboard', ['CE']],
+        ['/ee/dashboard', ['EE']],
+        ['/es/dashboard', ['ES']],
+      ].map(([path, roles]) => (
+        <Route
+          key={path}
+          path={path}
+          element={
+            <ProtectedRoute allowedRoles={roles}>
+              <Dashboard />
+            </ProtectedRoute>
+          }
+        />
+      ))}
+
+      <Route
+        path="/admin/users"
+        element={
+          <ProtectedRoute allowedRoles={['ADMIN']}>
+            <AdminUsers />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/draftsman/dashboard"
+        element={
+          <ProtectedRoute allowedRoles={['DRAFTSMAN']}>
+            <RoleDashboard
+              title="Draftsman dashboard"
+              description="Your account is limited to your drawings and drafts. The drawings workspace is not available in this installation yet."
+            />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/guest/dashboard"
+        element={
+          <ProtectedRoute allowedRoles={['GUEST']}>
+            <GuestDashboard />
+          </ProtectedRoute>
+        }
+      />
+
       <Route
         path="/hv-length"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute allowedRoles={['ADMIN', 'CE', 'EE', 'ES']}>
             <HvLength />
           </ProtectedRoute>
         }
@@ -123,7 +256,7 @@ const App = () => (
       <Route
         path="/assets"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute allowedRoles={['ADMIN', 'CE', 'EE', 'ES']}>
             <AssetsPage />
           </ProtectedRoute>
         }
@@ -132,8 +265,26 @@ const App = () => (
       <Route
         path="/reports"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute allowedRoles={['ADMIN', 'CE', 'EE']}>
             <ReportsPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/segments"
+        element={
+          <ProtectedRoute allowedRoles={['ADMIN', 'CE', 'EE', 'ES']}>
+            <SegmentsPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/line-patrolling"
+        element={
+          <ProtectedRoute allowedRoles={['ADMIN', 'CE', 'EE', 'ES']}>
+            <LinePetrol />
           </ProtectedRoute>
         }
       />

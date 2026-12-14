@@ -4,13 +4,19 @@ namespace App\Models;
 
 use App\Models\Concerns\HasSequencedId;
 
+use Illuminate\Auth\Passwords\CanResetPassword;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
     use HasSequencedId;
     use HasApiTokens;
+    use CanResetPassword;
+    use Notifiable;   // gives the model notify(), needed to send the reset email
+    use SoftDeletes;
 
     protected $primaryKey = 'user_id';
 
@@ -33,6 +39,8 @@ class User extends Authenticatable
         'requested_role_id',
         'area_id',
         'csc_id',
+        'service_centre_id',
+        'scope_level',
         'username',
         'employee_no',
         'password_hash',
@@ -42,6 +50,7 @@ class User extends Authenticatable
         'phone',
         'registration_source',
         'scope_assigned',
+        'must_change_password',
         'is_active',
     ];
 
@@ -49,6 +58,7 @@ class User extends Authenticatable
 
     protected $casts = [
         'is_active'       => 'boolean',
+        'must_change_password' => 'boolean',
         'last_login_at'   => 'datetime',
         'locked_until'    => 'datetime',
         'failed_attempts' => 'integer',
@@ -70,6 +80,11 @@ class User extends Authenticatable
     public function area()
     {
         return $this->belongsTo(Area::class, 'area_id');
+    }
+
+    public function serviceCentre()
+    {
+        return $this->belongsTo(Depot::class, 'service_centre_id', 'csc_id');
     }
 
     /** What the applicant asked for at sign-up, not what they hold. */

@@ -29,7 +29,7 @@ class TransformerSheetReader
 
     /** Normalised heading names (see SheetReader::key) per stored field. */
     public const FIELDS = [
-        'old_sin_no'             => ['old_sin_no', 'old_sin', 'old_sin_number', 'sin_old'],
+        'old_sin_no'             => ['old_sin', 'old_sin_number', 'sin_old'],
         'new_sin_no'             => ['new_sin_no', 'new_sin', 'new_sin_number', 'sin_new'],
         'sin_no'                 => ['sin_no', 'sin', 'sin_number'],
         'substation_name'        => [

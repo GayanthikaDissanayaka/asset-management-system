@@ -1,0 +1,86 @@
+-- DRAFT reconstructed from AssetRegister + AssetExplorerController.
+-- Guesses are marked ASSUMED. Run ONLY in ceb_uva_ams_new first.
+
+CREATE TABLE `poles` (
+  `pole_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `asset_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `asset_type_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `csc_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `node_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `segment_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `quantity` decimal(12,3) NOT NULL DEFAULT 1.000,
+  `install_date` date DEFAULT NULL,
+  `condition_status` enum('NEW','GOOD','FAIR','POOR','FAULTY','UNKNOWN') NOT NULL DEFAULT 'UNKNOWN',
+  `status` enum('ACTIVE','PLANNED','RETIRED') NOT NULL DEFAULT 'ACTIVE',
+  `remarks` varchar(500) DEFAULT NULL,
+  `created_by` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_by` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`pole_id`),
+  KEY `ix_pole_type` (`asset_type_id`),
+  KEY `ix_pole_csc` (`csc_id`),
+  KEY `ix_pole_node` (`node_id`),
+  KEY `ix_pole_segment` (`segment_id`),
+  KEY `ix_pole_status` (`status`),
+  CONSTRAINT `fk_pole_type` FOREIGN KEY (`asset_type_id`) REFERENCES `asset_types` (`asset_type_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_pole_csc` FOREIGN KEY (`csc_id`) REFERENCES `csc_depots` (`csc_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_pole_node` FOREIGN KEY (`node_id`) REFERENCES `network_nodes` (`node_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_pole_segment` FOREIGN KEY (`segment_id`) REFERENCES `segments` (`segment_no`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `power_lines` (
+  `line_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `asset_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `asset_type_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `csc_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `node_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `segment_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `quantity` decimal(12,3) NOT NULL DEFAULT 1.000,
+  `unit_of_measure` enum('nos','km','m','kVA','kW') NOT NULL DEFAULT 'km',
+  `x_coord` decimal(10,6) DEFAULT NULL,  -- ASSUMED type
+  `y_coord` decimal(10,6) DEFAULT NULL,  -- ASSUMED type
+  `install_date` date DEFAULT NULL,
+  `condition_status` enum('NEW','GOOD','FAIR','POOR','FAULTY','UNKNOWN') NOT NULL DEFAULT 'UNKNOWN',
+  `status` enum('ACTIVE','PLANNED','RETIRED') NOT NULL DEFAULT 'ACTIVE',
+  `remarks` varchar(500) DEFAULT NULL,
+  `created_by` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_by` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`line_id`),
+  KEY `ix_line_type` (`asset_type_id`),
+  KEY `ix_line_csc` (`csc_id`),
+  KEY `ix_line_node` (`node_id`),
+  KEY `ix_line_segment` (`segment_id`),
+  KEY `ix_line_status` (`status`),
+  CONSTRAINT `fk_line_type` FOREIGN KEY (`asset_type_id`) REFERENCES `asset_types` (`asset_type_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_line_csc` FOREIGN KEY (`csc_id`) REFERENCES `csc_depots` (`csc_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_line_node` FOREIGN KEY (`node_id`) REFERENCES `network_nodes` (`node_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_line_segment` FOREIGN KEY (`segment_id`) REFERENCES `segments` (`segment_no`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `generators` (
+  `generator_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `asset_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `asset_type_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `csc_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `node_id` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `quantity` decimal(12,3) NOT NULL DEFAULT 1.000,
+  `install_date` date DEFAULT NULL,
+  `condition_status` enum('NEW','GOOD','FAIR','POOR','FAULTY','UNKNOWN') NOT NULL DEFAULT 'UNKNOWN',
+  `status` enum('ACTIVE','PLANNED','RETIRED') NOT NULL DEFAULT 'ACTIVE',
+  `remarks` varchar(500) DEFAULT NULL,
+  `created_by` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_by` varchar(12) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`generator_id`),
+  KEY `ix_gen_type` (`asset_type_id`),
+  KEY `ix_gen_csc` (`csc_id`),
+  KEY `ix_gen_node` (`node_id`),
+  KEY `ix_gen_status` (`status`),
+  CONSTRAINT `fk_gen_type` FOREIGN KEY (`asset_type_id`) REFERENCES `asset_types` (`asset_type_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_gen_csc` FOREIGN KEY (`csc_id`) REFERENCES `csc_depots` (`csc_id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_gen_node` FOREIGN KEY (`node_id`) REFERENCES `network_nodes` (`node_id`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

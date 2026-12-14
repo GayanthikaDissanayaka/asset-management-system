@@ -13,8 +13,8 @@ use Illuminate\Validation\Rule;
 /**
  * Adding transformers through the application, with their serial numbers.
  *
- * Its own file because it writes: a row in the transformer register for
- * each unit, and the same entry in the assets_used log.
+ * Its own file because it writes one row per physical transformer in
+ * the existing transformer register.
  *
  * WHY TRANSFORMERS ARE NOT ADDED LIKE POLES. A pole holding is a quantity
  * -- "40 RC poles at Welimada" -- and the asset register stores it as a
@@ -60,10 +60,6 @@ class TransformerEntryController extends Controller
      *     quantity         <- fixed 1: a row here IS one unit
      *     status           <- fixed ACTIVE
      *     source_file      <- fixed 'dashboard-entry'
-     *
-     *   assets_used        the same entry in the history log, with
-     *                      transformer_id pointing at the row just
-     *                      created and asset_id left NULL.
      *
      * The full map for every write in the application is in
      * docs/data-flow.md.
@@ -113,7 +109,7 @@ class TransformerEntryController extends Controller
         }
 
         $register = DB::table('transformers')
-            ->get(['transformer_id', 'old_sin_no', 'new_sin_no', 'transformer_no', 'substation_name']);
+            ->get(['transformer_id', 'new_sin_no', 'transformer_no', 'substation_name']);
 
         $bySerial = [];
         $bySin    = [];
@@ -121,7 +117,7 @@ class TransformerEntryController extends Controller
             if ($key($r->transformer_no) !== '') {
                 $bySerial[$key($r->transformer_no)] ??= $r;
             }
-            foreach (['old_sin_no', 'new_sin_no'] as $c) {
+            foreach (['new_sin_no'] as $c) {
                 if ($key($r->$c) !== '') {
                     $bySin[$key($r->$c)] ??= $r;
                 }
@@ -132,7 +128,7 @@ class TransformerEntryController extends Controller
             if ($hit = $bySerial[$key($item['serial_no'])] ?? null) {
                 return $this->refuse("Serial number {$item['serial_no']} is already recorded, for {$hit->substation_name} (record {$hit->transformer_id}).");
             }
-            foreach (['old_sin_no', 'new_sin_no'] as $c) {
+            foreach (['new_sin_no'] as $c) {
                 if (! empty($item[$c]) && ($hit = $bySin[$key($item[$c])] ?? null)) {
                     return $this->refuse("SIN number {$item[$c]} is already recorded, for {$hit->substation_name} (record {$hit->transformer_id}).");
                 }
@@ -141,9 +137,7 @@ class TransformerEntryController extends Controller
 
         $place    = PlaceHoldings::place((string) $data['csc_id']);
         $userId   = $request->user()?->getKey();
-        $batchRef = bin2hex(random_bytes(16));
-
-        $saved = DB::transaction(function () use ($items, $types, $place, $data, $userId, $batchRef) {
+        $saved = DB::transaction(function () use ($items, $types, $place, $data, $userId) {
             $written = [];
 
             foreach ($items as $item) {
@@ -170,24 +164,6 @@ class TransformerEntryController extends Controller
                     'source_file'      => 'dashboard-entry',
                     'created_at'       => now(),
                     'updated_at'       => now(),
-                ]);
-
-                // The usage log, against the transformer row just created.
-                DB::table('assets_used')->insert([
-                    'asset_usage_id'   => IdSequence::next('assets_used'),
-                    'asset_id'         => null,
-                    'transformer_id'   => $id,
-                    'asset_type_id'    => $type->asset_type_id,
-                    'csc_id'           => $place->csc_id,
-                    'area_id'          => $place->area_id,
-                    'quantity'         => 1,
-                    'unit_of_measure'  => 'nos',
-                    'condition_status' => $item['condition_status'] ?? 'UNKNOWN',
-                    'capacity_kva'     => $item['capacity_kva'] ?? null,
-                    'used_on'          => $data['install_date'] ?? null,
-                    'used_for'         => mb_substr(trim(($data['remarks'] ?? '') . ' · serial ' . $item['serial_no'], ' ·'), 0, 500),
-                    'batch_ref'        => $batchRef,
-                    'recorded_by'      => $userId,
                 ]);
 
                 $written[] = [
@@ -224,8 +200,115 @@ class TransformerEntryController extends Controller
 
             'place_totals'     => PlaceHoldings::totals((string) $place->csc_id),
             'place_categories' => PlaceHoldings::categories((string) $place->csc_id),
-            'batch_ref'        => $batchRef,
         ], 201);
+    }
+
+    public function update(Request $request, string $transformer)
+    {
+        $before = DB::table('transformers')
+            ->where('transformer_id', $transformer)
+            ->first();
+
+        if (! $before) {
+            return response()->json(['message' => 'That transformer no longer exists.'], 404);
+        }
+
+        $data = $request->validate([
+            'csc_id' => ['required', 'string', 'max:12', Rule::exists('csc_depots', 'csc_id')],
+            'asset_type_id' => ['required', 'string', 'max:12', Rule::exists('asset_types', 'asset_type_id')],
+            'serial_no' => ['nullable', 'string', 'max:60'],
+            'old_sin_no' => ['nullable', 'string', 'max:40'],
+            'new_sin_no' => ['nullable', 'string', 'max:40'],
+            'substation_name' => ['required', 'string', 'max:255'],
+            'capacity_kva' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'manufacturer' => ['nullable', 'string', 'max:80'],
+            'condition_status' => ['required', Rule::in(['NEW', 'GOOD', 'FAIR', 'POOR', 'FAULTY', 'UNKNOWN'])],
+            'status' => ['required', Rule::in(['ACTIVE', 'PLANNED', 'RETIRED'])],
+            'install_date' => ['nullable', 'date'],
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $type = DB::table('asset_types as t')
+            ->join('asset_categories as c', 'c.category_id', '=', 't.category_id')
+            ->where('t.asset_type_id', $data['asset_type_id'])
+            ->where('c.category_name', 'Transformer')
+            ->first(['t.type_code', 't.type_name']);
+
+        if (! $type) {
+            return response()->json(['message' => 'Choose a valid transformer type.'], 422);
+        }
+
+        $normalise = fn ($value) => TransformerSheetReader::idKey($value);
+        $identifiers = array_filter([
+            'serial number' => $normalise($data['serial_no'] ?? ''),
+            'old SIN' => $normalise($data['old_sin_no'] ?? ''),
+            'new SIN' => $normalise($data['new_sin_no'] ?? ''),
+        ], fn ($value) => $value !== '');
+        $existing = DB::table('transformers')
+            ->where('transformer_id', '!=', $transformer)
+            ->get(['transformer_id', 'transformer_no', 'new_sin_no', 'substation_name']);
+
+        foreach ($existing as $row) {
+            $known = array_filter([
+                $normalise($row->transformer_no),
+                $normalise($row->old_sin_no),
+                $normalise($row->new_sin_no),
+            ], fn ($value) => $value !== '');
+            foreach ($identifiers as $label => $value) {
+                if (in_array($value, $known, true)) {
+                    return response()->json([
+                        'message' => "That {$label} is already recorded for {$row->substation_name} ({$row->transformer_id}).",
+                    ], 422);
+                }
+            }
+        }
+
+        $after = [
+            'csc_id' => $data['csc_id'],
+            'asset_type_id' => $data['asset_type_id'],
+            'old_sin_no' => trim($data['old_sin_no'] ?? '') ?: null,
+            'new_sin_no' => trim($data['new_sin_no'] ?? '') ?: null,
+            'substation_name' => trim($data['substation_name']),
+            'transformer_type' => self::REGISTER_TYPE[$type->type_code] ?? $type->type_name,
+            'capacity_kva' => $data['capacity_kva'] ?? null,
+            'transformer_no' => trim($data['serial_no'] ?? '') ?: null,
+            'manufacturer' => trim($data['manufacturer'] ?? '') ?: null,
+            'condition_status' => $data['condition_status'],
+            'status' => $data['status'],
+            'install_date' => $data['install_date'] ?? null,
+            'remarks' => trim($data['remarks'] ?? '') ?: null,
+            'updated_at' => now(),
+        ];
+
+        DB::transaction(function () use ($transformer, $after) {
+            DB::table('transformers')
+                ->where('transformer_id', $transformer)
+                ->update($after);
+        });
+
+        return response()->json(['message' => "Transformer {$transformer} updated."]);
+    }
+
+    public function retire(string $transformer)
+    {
+        $row = DB::table('transformers')
+            ->where('transformer_id', $transformer)
+            ->first();
+
+        if (! $row) {
+            return response()->json(['message' => 'That transformer no longer exists.'], 404);
+        }
+
+        if ($row->status === 'RETIRED') {
+            return response()->json(['message' => "Transformer {$transformer} is already retired."]);
+        }
+
+        $after = ['status' => 'RETIRED', 'updated_at' => now()];
+        DB::transaction(function () use ($transformer, $after) {
+            DB::table('transformers')->where('transformer_id', $transformer)->update($after);
+        });
+
+        return response()->json(['message' => "Transformer {$transformer} retired."]);
     }
 
     private function refuse(string $message)

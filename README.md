@@ -7,9 +7,9 @@ Local env: Apache/XAMPP · GIS: ArcGIS Pro + ArcGIS Maps SDK for JS · Charts: C
 
 ### 1. Database
 1. Start MySQL (via XAMPP).
-2. In phpMyAdmin, import `database/database_schema.sql`. This creates the
-   `ceb_uva_assets` database, all tables, the dashboard summary views, and
-   seeds the 5 areas / 17 depots / asset categories & types.
+2. In phpMyAdmin, import `database/ceb_uva_ams.sql`. This is the canonical
+   schema and data dump; it creates the tables, dashboard views, five areas,
+   seventeen service centres, and asset catalogue.
 
 ### 2. Backend (Laravel)
 ```
@@ -17,10 +17,15 @@ cd backend
 composer install
 cp .env.example .env
 php artisan key:generate
-php artisan migrate        # only if you want migrations instead of the raw SQL import
-php artisan db:seed        # loads AreaDepotSeeder + AssetTypeSeeder
+php artisan migrate        # adds scoped-auth columns and role permissions
+php artisan db:seed        # creates role permissions and a one-time bootstrap Admin if needed
 php artisan serve
 ```
+The canonical SQL import must be done first; the legacy migrations do not
+reconstruct the operational schema. The bootstrap Admin password is printed
+once by the seeder and must be changed on first login. See
+[`docs/auth-setup.md`](./docs/auth-setup.md) for production settings, test
+accounts, role permissions, and the complete setup sequence.
 
 ### 3. Frontend (React)
 ```

@@ -88,10 +88,22 @@
 
 /* The register's own table used to run to whatever length it liked,
    which on Segments is 1,327 rows. It scrolls under its sticky header
-   instead, so the page stays one screen whatever is selected. */
-.hv-page .depot-table-wrapper { max-height: 420px; overflow-y: auto; }
+   instead, so the page stays one screen whatever is selected -- sized to
+   the screen, because a fixed 420px still pushed a laptop's page into a
+   second scroll beside the table's own. */
+.hv-page .depot-table-wrapper { max-height: max(260px, calc(100vh - 414px)); overflow-y: auto; }
 
 .hv-panel-bar { margin-bottom: 10px; }
+
+/* "GIS length recorded for N of M segments" and the way to add them. */
+.hv-gis-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+}
+
+.hv-gis-foot .link-button { font-size: 12px; }
 
 .hv-panel-hint {
   font-weight: 500;

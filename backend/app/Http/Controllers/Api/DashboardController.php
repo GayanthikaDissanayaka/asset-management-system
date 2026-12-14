@@ -3,135 +3,329 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AssetRegister;
+use App\Support\UserDataScope;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardController extends Controller
 {
-    /**
-     * Everything the dashboard needs on first paint, in ONE response.
-     *
-     * WHY THIS EXISTS
-     *
-     * The dashboard used to open by firing seven requests at once:
-     * three roll-ups here, two length views, the place pickers and the
-     * asset catalogue. In a browser those look parallel, and against
-     * Apache they are. Against `php artisan serve` they are not —
-     * PHP's built-in server handles ONE request at a time, so the
-     * seven queue up and the page waits for the slowest possible
-     * arrangement of them: seven full Laravel boots, one after another.
-     *
-     * That is why the dashboard felt slow on localhost and fine in
-     * production. One boot instead of seven is the whole fix, and it
-     * costs nothing in production either — the five queries run inside
-     * a single request rather than five.
-     *
-     * WHAT IT RETURNS — each key is exactly what the old endpoint gave,
-     * so the individual routes below still work and nothing else had to
-     * change:
-     *
-     *   area_totals    v_transformer_totals_by_area   GET dashboard/transformer-area-totals
-     *   capacity_mix   v_transformer_capacity_mix     GET dashboard/transformer-capacity-mix
-     *   depot_summary  v_depot_dashboard              GET dashboard/depot-summary
-     *   length_by_area v_line_length_by_area          GET network/length/by-area
-     *   length_by_csc  v_line_length_by_csc           GET network/length/by-csc
-     *
-     * Read-only: five SELECTs against views, no writes, no side effects.
-     */
-    public function bootstrap()
+
+    public function bootstrap(Request $request)
     {
+        $user = $request->user();
         return response()->json([
-            'area_totals'    => DB::table('v_transformer_totals_by_area')->get(),
-            'capacity_mix'   => DB::table('v_transformer_capacity_mix')->get(),
-            'depot_summary'  => DB::table('v_depot_dashboard')->get(),
-            // Ordered exactly as the standalone routes order them, so a
-            // caller can swap between the two without anything shifting.
-            'length_by_area' => DB::table('v_line_length_by_area')->orderByDesc('total_km')->get(),
-            'length_by_csc'  => DB::table('v_line_length_by_csc')->orderByDesc('total_km')->get(),
+            'area_totals'    => $this->transformerAreaTotalsQuery($user)->get(),
+            'capacity_mix'   => $this->transformerCapacityMixQuery($user)->get(),
+            'depot_summary'  => $this->transformerDepotTotalsQuery($user)->get(),
+            'length_by_area' => $this->segmentLengthByAreaQuery($user)->orderByDesc('total_km')->get(),
+            'length_by_csc'  => $this->segmentLengthByCscQuery($user)->orderByDesc('total_km')->get(),
         ]);
     }
 
     // Full asset breakdown by depot
-    public function depotAssetSummary()
+    public function depotAssetSummary(Request $request)
     {
         return response()->json(
-            DB::table('v_depot_dashboard')->get()
+            $this->transformerDepotTotalsQuery($request->user())->get()
         );
     }
 
     // Total assets by CSC/depot
-    public function depotTotals()
+    public function depotTotals(Request $request)
     {
+        $query = AssetRegister::query();
+        UserDataScope::constrainPlace($query, $request->user(), 'area_id', 'csc_id');
         return response()->json(
-            DB::table('v_totals_by_csc')->get()
+            $query
+                ->select([
+                    'province_id', 'province_name', 'area_id', 'area_code',
+                    'area_name', 'csc_id', 'csc_code', 'csc_name',
+                    'category_id', 'category_name', 'asset_type_id', 'type_name',
+                    'unit_of_measure',
+                ])
+                ->selectRaw('SUM(quantity) AS total_quantity')
+                ->selectRaw('COUNT(*) AS record_count')
+                ->groupBy(
+                    'province_id', 'province_name', 'area_id', 'area_code',
+                    'area_name', 'csc_id', 'csc_code', 'csc_name',
+                    'category_id', 'category_name', 'asset_type_id', 'type_name',
+                    'unit_of_measure'
+                )
+                ->get()
         );
     }
 
     // Total assets by area
-    public function areaTotals()
+    public function areaTotals(Request $request)
     {
+        $query = AssetRegister::query();
+        UserDataScope::constrainPlace($query, $request->user(), 'area_id', 'csc_id');
         return response()->json(
-            DB::table('v_totals_by_area')->get()
+            $query
+                ->select([
+                    'province_id', 'province_name', 'area_id', 'area_code',
+                    'area_name', 'category_id', 'category_name', 'asset_type_id',
+                    'type_name', 'unit_of_measure',
+                ])
+                ->selectRaw('SUM(quantity) AS total_quantity')
+                ->groupBy(
+                    'province_id', 'province_name', 'area_id', 'area_code',
+                    'area_name', 'category_id', 'category_name', 'asset_type_id',
+                    'type_name', 'unit_of_measure'
+                )
+                ->get()
         );
     }
 
     // Province-wide total
-    public function provinceTotal()
+    public function provinceTotal(Request $request)
     {
+        $query = AssetRegister::query();
+        UserDataScope::constrainPlace($query, $request->user(), 'area_id', 'csc_id');
         return response()->json(
-            DB::table('v_totals_by_province')->get()
+            $query
+                ->select([
+                    'province_id', 'province_name', 'category_id', 'category_name',
+                    'asset_type_id', 'type_name', 'unit_of_measure',
+                ])
+                ->selectRaw('SUM(quantity) AS total_quantity')
+                ->groupBy(
+                    'province_id', 'province_name', 'category_id', 'category_name',
+                    'asset_type_id', 'type_name', 'unit_of_measure'
+                )
+                ->get()
         );
     }
 
     /*
      * Transformer roll-ups.
      *
-     * These carry the province's complete picture: 1,711 units across all
-     * five areas and thirteen of the seventeen depots. The asset-register
-     * views above are still a pilot covering Badulla and Haliela only, so
-     * the dashboard leads with these instead.
+     * Transformer roll-ups read directly from the live transformer
+     * register and include active records across the province.
      *
-     * Note that the asset views mix units of measure — `nos` and `km` sit
+     * Asset totals mix units of measure — `nos` and `km` sit
      * in the same total_quantity column — so their totals must never be
      * summed across rows without filtering on unit_of_measure first.
      */
 
-    // Transformer units and installed kVA per area
-    public function transformerAreaTotals()
+    // Transformer records and installed kVA per area
+    public function transformerAreaTotals(Request $request)
     {
         return response()->json(
-            DB::table('v_transformer_totals_by_area')->get()
+            $this->transformerAreaTotalsQuery($request->user())->get()
         );
     }
 
-    // Transformer units and installed kVA per depot
-    public function transformerDepotTotals()
+    // Transformer records and installed kVA per depot
+    public function transformerDepotTotals(Request $request)
     {
         return response()->json(
-            DB::table('v_transformer_totals_by_csc')->get()
+            $this->transformerDepotTotalsQuery($request->user())->get()
         );
     }
 
-    // Units and kVA broken down by capacity rating and transformer type
-    public function transformerCapacityMix()
+    // Records and kVA broken down by capacity rating and transformer type
+    public function transformerCapacityMix(Request $request)
     {
         return response()->json(
-            DB::table('v_transformer_capacity_mix')->get()
+            $this->transformerCapacityMixQuery($request->user())->get()
         );
+    }
+
+    /**
+     * The four headline figures on the public welcome page.
+     *
+     * Public, so counts only -- nothing that names a place or a unit.
+     * Transformers are counted exactly as the dashboard's transformer
+     * roll-ups count them (active records placed in a CSC), so the welcome
+     * page and the dashboard cannot show two different totals.
+     */
+    public function publicStats()
+    {
+        return response()->json([
+            'csc_count'         => DB::table('csc_depots')->where('is_active', 1)->count(),
+            'area_count'        => DB::table('areas')->where('is_active', 1)->count(),
+            'transformer_count' => (int) $this->transformerInventoryQuery(null)->count(),
+            'asset_type_count'  => DB::table('asset_types')->where('is_active', 1)->count(),
+        ]);
+    }
+
+    private function transformerInventoryQuery($user)
+    {
+        $query = AssetRegister::query()
+            ->whereIn('source', ['assets', 'transformers'])
+            ->where('category_name', 'Transformer');
+        return $user
+            ? UserDataScope::constrainPlace($query, $user, 'area_id', 'csc_id')
+            : $query;
+    }
+
+    private function transformerDepotTotalsQuery($user)
+    {
+        $transformers = $this->transformerInventoryQuery($user)
+            ->select('csc_id')
+            ->selectRaw('COUNT(*) AS transformer_records')
+            ->selectRaw('SUM(quantity) AS transformer_units')
+            ->selectRaw('SUM(COALESCE(capacity_kva, 0) * quantity) AS installed_kva')
+            ->groupBy('csc_id');
+
+        $query = DB::table('csc_depots as d')
+            ->join('areas as a', 'a.area_id', '=', 'd.area_id')
+            ->join('provinces as p', 'p.province_id', '=', 'a.province_id')
+            ->leftJoinSub($transformers, 'tx', 'tx.csc_id', '=', 'd.csc_id');
+        UserDataScope::constrainPlace($query, $user, 'a.area_id', 'd.csc_id');
+
+        return $query
+            ->select([
+                'p.province_id',
+                'p.province_name',
+                'a.area_id',
+                'a.area_code',
+                'a.area_name',
+                'd.csc_id',
+                'd.csc_code',
+                'd.csc_name',
+            ])
+            ->selectRaw('COALESCE(tx.transformer_records, 0) AS transformer_records')
+            ->selectRaw('COALESCE(tx.transformer_units, 0) AS transformer_units')
+            ->selectRaw('COALESCE(tx.installed_kva, 0) AS installed_kva');
+    }
+
+    private function transformerAreaTotalsQuery($user)
+    {
+        return $this->transformerInventoryQuery($user)
+            ->select([
+                'province_id',
+                'province_name',
+                'area_id',
+                'area_code',
+                'area_name',
+            ])
+            ->selectRaw('COUNT(*) AS transformer_records')
+            ->selectRaw('SUM(quantity) AS transformer_units')
+            ->selectRaw('SUM(COALESCE(capacity_kva, 0) * quantity) AS installed_kva')
+            ->groupBy(
+                'province_id',
+                'province_name',
+                'area_id',
+                'area_code',
+                'area_name'
+            );
+    }
+
+    private function transformerCapacityMixQuery($user)
+    {
+        return $this->transformerInventoryQuery($user)
+            ->select([
+                'province_id',
+                'area_id',
+                'area_name',
+                'csc_id',
+                'csc_name',
+                'capacity_kva',
+                'transformer_type',
+                'type_name',
+            ])
+            ->selectRaw('COUNT(*) AS transformer_records')
+            ->selectRaw('SUM(COALESCE(capacity_kva, 0) * quantity) AS installed_kva')
+            ->groupBy(
+                'province_id',
+                'area_id',
+                'area_name',
+                'csc_id',
+                'csc_name',
+                'capacity_kva',
+                'transformer_type',
+                'type_name'
+            );
+    }
+
+    private function segmentLengthByAreaQuery($user)
+    {
+        $query = DB::table('segments as s')
+            ->join('csc_depots as d', 'd.csc_id', '=', 's.csc_id')
+            ->join('areas as a', 'a.area_id', '=', 'd.area_id')
+            ->where('s.status', 'ACTIVE')
+            ;
+        UserDataScope::constrainPlace($query, $user, 'a.area_id', 'd.csc_id');
+
+        return $query
+            ->select([
+                'a.area_id',
+                'a.area_code',
+                'a.area_name',
+            ])
+            ->selectRaw('COUNT(s.segment_no) AS segment_count')
+            ->selectRaw('SUM(s.length_km) AS total_km')
+            ->groupBy('a.area_id', 'a.area_code', 'a.area_name');
+    }
+
+    private function segmentLengthByCscQuery($user)
+    {
+        $query = DB::table('segments as s')
+            ->join('csc_depots as d', 'd.csc_id', '=', 's.csc_id')
+            ->join('areas as a', 'a.area_id', '=', 'd.area_id')
+            ->join('provinces as p', 'p.province_id', '=', 'a.province_id')
+            ->where('s.status', 'ACTIVE')
+            ;
+        UserDataScope::constrainPlace($query, $user, 'a.area_id', 'd.csc_id');
+
+        return $query
+            ->select([
+                'p.province_id',
+                'a.area_id',
+                'a.area_code',
+                'a.area_name',
+                'd.csc_id',
+                'd.csc_code',
+                'd.csc_name',
+            ])
+            ->selectRaw('COUNT(s.segment_no) AS segment_count')
+            ->selectRaw('SUM(s.length_km) AS total_km')
+            ->groupBy(
+                'p.province_id',
+                'a.area_id',
+                'a.area_code',
+                'a.area_name',
+                'd.csc_id',
+                'd.csc_code',
+                'd.csc_name'
+            );
     }
 
     // Line-length information
-    public function depotLineLengths()
+    public function depotLineLengths(Request $request)
     {
+        $query = AssetRegister::query();
+        UserDataScope::constrainPlace($query, $request->user(), 'area_id', 'csc_id');
         return response()->json(
-            DB::table('v_asset_rollup')->get()
+            $query->get()
         );
     }
 
     // Last activity for assets
-    public function assetLastActivity()
+    public function assetLastActivity(Request $request)
     {
-        return response()->json(
-            DB::table('v_asset_last_activity')->get()
-        );
+        $records = AssetRegister::query()->select('source', 'source_id');
+        UserDataScope::constrainPlace($records, $request->user(), 'area_id', 'csc_id');
+        $noteColumn = Schema::hasColumn('audit_log', 'note')
+            ? 'l.note'
+            : DB::raw('NULL AS note');
+
+        return response()->json(DB::table('audit_log as l')
+            ->joinSub($records, 'scoped_records', function ($join) {
+                $join->on('scoped_records.source', '=', 'l.table_name')
+                    ->on('scoped_records.source_id', '=', 'l.record_id');
+            })
+            ->leftJoin('users as u', 'u.user_id', '=', 'l.changed_by')
+            ->orderByDesc('l.changed_at')
+            ->limit(100)
+            ->get([
+                'l.audit_id', 'l.table_name', 'l.record_id', 'l.action',
+                'l.changed_at', $noteColumn, 'l.changed_by',
+                'u.full_name as changed_by_name',
+            ]));
     }
 }

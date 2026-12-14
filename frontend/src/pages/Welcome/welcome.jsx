@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Logo from '../../components/Logo';
 import PowerGrid from '../../components/PowerGrid';
+import axiosClient from '../../api/axiosClient';
 import './Auth.css';
 
 const FEATURES = [
@@ -27,15 +28,59 @@ const FEATURES = [
   },
 ];
 
-const STATS = [
-  { num: '17', cap: 'Consumer service centres' },
-  { num: '5', cap: 'Operational areas' },
-  { num: '1,717', cap: 'Transformers registered' },
-  { num: '39', cap: 'Asset types tracked' },
-];
+/* Shown immediately, and again if the live figures can't be reached --
+   a visitor who isn't signed in yet should never see a broken hero
+   section just because the stats call failed. */
+const FALLBACK_STATS = {
+  cscs: '17',
+  areas: '5',
+  transformers: '2,186',
+  assetTypes: '39',
+};
+
+const formatStat = (n) => {
+  if (n === null || n === undefined) return null;
+  const num = Number(n);
+  return Number.isFinite(num) ? num.toLocaleString() : String(n);
+};
 
 const Welcome = () => {
   const navigate = useNavigate();
+  const [stats, setStats] = useState(FALLBACK_STATS);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    axiosClient
+      .get('/public/stats')
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+
+        setStats({
+          cscs: formatStat(data.csc_count) ?? FALLBACK_STATS.cscs,
+          areas: formatStat(data.area_count) ?? FALLBACK_STATS.areas,
+          transformers:
+            formatStat(data.transformer_count) ?? FALLBACK_STATS.transformers,
+          assetTypes:
+            formatStat(data.asset_type_count) ?? FALLBACK_STATS.assetTypes,
+        });
+      })
+      .catch(() => {
+        // Stay on the fallback numbers -- a visitor who isn't signed in
+        // yet should never see a broken hero section over a failed call.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const STATS = [
+    { num: stats.cscs, cap: 'Consumer service centres' },
+    { num: stats.areas, cap: 'Operational areas' },
+    { num: stats.transformers, cap: 'Transformers registered' },
+    { num: stats.assetTypes, cap: 'Asset types tracked' },
+  ];
 
   return (
     <div className="welcome-page">
@@ -44,9 +89,6 @@ const Welcome = () => {
         <div className="welcome-nav-actions">
           <button className="btn btn-ghost btn-sm" onClick={() => navigate('/login')}>
             Sign in
-          </button>
-          <button className="btn btn-primary btn-sm" onClick={() => navigate('/register')}>
-            Register
           </button>
         </div>
       </nav>
@@ -74,9 +116,6 @@ const Welcome = () => {
           <div className="welcome-actions anim-fade-up delay-3">
             <button className="btn btn-primary" onClick={() => navigate('/login')}>
               Sign in to continue
-            </button>
-            <button className="btn btn-ghost" onClick={() => navigate('/register')}>
-              Create an account
             </button>
           </div>
         </div>

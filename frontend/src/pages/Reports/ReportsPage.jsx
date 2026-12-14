@@ -2,16 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import axiosClient from '../../api/axiosClient';
-import { formatNumber } from '../Dashboard/Components/data';
-import { downloadFromApi } from '../Dashboard/Components/fileTransfer';
-import NotificationBell from '../Dashboard/Components/NotificationBell';
+import { formatNumber } from '../../components/Components/data';
+import { downloadFromApi } from '../../components/Components/fileTransfer';
+import NotificationBell from '../../components/Components/NotificationBell';
 import {
   useCurrentUser,
   canWriteNetwork,
   describeWriteError,
-} from '../Dashboard/Components/session';
+} from '../../components/Components/session';
 
 import edlMark from '../Auth/edl-mark.png';
+import CustomReport from './CustomReport';
+import ConductorSummary from './ConductorSummary';
 
 import '../Dashboard/Dashbord.css';
 import './reports.css';
@@ -24,8 +26,8 @@ import './reports.css';
  *   DOWNLOAD  builds the file and hands it to the browser. Nothing is
  *             kept. Right for "let me look at this now".
  *
- *   SAVE      builds the same file and writes it into the project's
- *             reports/ folder, stamped with the date and time. Right for
+ *   SAVE      builds the same file and writes it into the reader's private
+ *             reports folder, stamped with the date and time. Right for
  *             "what did the register say at the end of last month" --
  *             a question the live register cannot answer, because it has
  *             moved on since. That answer has to have been written down
@@ -69,17 +71,17 @@ const REPORTS = [
   {
     key: 'areas',
     label: 'Line length by area',
-    note: 'HV length per area, each area credited only with the line inside it.',
+    note: 'MV length per area, each area credited only with the line inside it.',
   },
   {
     key: 'cscs',
     label: 'Line length by CSC',
-    note: 'HV length per consumer service centre.',
+    note: 'MV length per consumer service centre.',
   },
   {
     key: 'feeders',
     label: 'Line length by feeder',
-    note: 'HV length per feeder.',
+    note: 'MV length per feeder.',
   },
 ];
 
@@ -229,7 +231,7 @@ const ReportsPage = () => {
             className="approvals-button"
             onClick={() => navigate('/hv-length')}
           >
-            HV Length
+            MV Length
           </button>
           <button className="refresh-button" onClick={loadSaved}>
             ↻ Refresh
@@ -240,9 +242,13 @@ const ReportsPage = () => {
       {notice && <div className="dashboard-welcome rp-notice" role="status">{notice}</div>}
       {error && <div className="register-error">{error}</div>}
 
+      <CustomReport />
+
+      <ConductorSummary />
+
       <section className="dashboard-card">
         <div className="card-header">
-          <h2>Build a report</h2>
+          <h2>Standard reports</h2>
           <p>
             Every report reads the live register, so it is correct at the moment
             you build it.
@@ -289,11 +295,11 @@ const ReportsPage = () => {
               disabled={busy !== '' || !mayWrite}
               title={
                 mayWrite
-                  ? 'Writes a dated copy into the project reports/ folder'
+                  ? 'Writes a dated copy into your private reports folder'
                   : 'Your role does not allow writing to the server. An administrator can widen your access.'
               }
             >
-              {busy === 'save' ? 'Saving...' : 'Save to project folder'}
+              {busy === 'save' ? 'Saving...' : 'Save report'}
             </button>
           </div>
         </div>
@@ -303,12 +309,12 @@ const ReportsPage = () => {
 
       <section className="dashboard-card dashboard-table-card">
         <div className="card-header">
-          <h2>Kept in the project</h2>
+          <h2>Your saved reports</h2>
           <p>
-            Saved reports are written to <code>{folder || 'reports/'}</code> and
-            appear in the editor beside the rest of the project. Each one is a
-            snapshot of the register at the time it was built — the live
-            register cannot answer what it said last month.
+            Saved reports are kept in {folder || 'your private reports folder'}
+            and are visible only to you. Each one is a snapshot of the register
+            at the time it was built — the live register cannot answer what it
+            said last month.
           </p>
         </div>
 
@@ -316,8 +322,8 @@ const ReportsPage = () => {
           <div className="chart-empty">Reading the reports folder...</div>
         ) : saved.length === 0 ? (
           <div className="chart-empty">
-            Nothing saved yet. Build a report above and choose &ldquo;Save to
-            project folder&rdquo;.
+            Nothing saved yet. Build a report above and choose &ldquo;Save
+            report&rdquo;.
           </div>
         ) : (
           <div className="depot-table-wrapper">

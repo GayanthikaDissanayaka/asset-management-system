@@ -10,6 +10,27 @@ in, and which of two similar-looking tables is the real one.
 
 For where data *enters* the system, see [data-flow.md](data-flow.md).
 
+## Segment map images
+
+`segment_map_images` stores uploaded map-sheet image and PDF metadata for
+the Segments page. Files are stored on Laravel's public disk under
+`storage/app/public/segment-maps/`; `file_path` contains the generated
+storage path, not the original client filename.
+
+| Column | Meaning |
+|---|---|
+| `map_image_id` | Auto-incrementing image record key |
+| `file_path` | Unique generated file path on the public storage disk |
+| `original_name` | Uploaded filename, retained for display only |
+| `mime_type` | Validated MIME type (JPEG, PNG, WebP, or PDF) |
+| `file_size` | File size in bytes |
+| `uploaded_by` | User ID of the uploader when available |
+| `created_at`, `updated_at` | Upload and record-update timestamps |
+
+The API accepts up to 17 map files, with a 5 MB limit per file. Segment
+codes are not yet linked to map coordinates; that mapping is required
+before the page can highlight a particular line on a sheet.
+
 ---
 
 ## Reading the schema

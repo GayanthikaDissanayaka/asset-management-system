@@ -2,35 +2,36 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../../api/axiosClient';
 
-import SummaryCards from './Components/SummaryCards';
-import DataTable from './Components/DataTable';
-import AreaChart from './Components/AreaChart';
-import AssetCategoryChart from './Components/AssetCategoryChart';
-import TransformerPlaceChart from './Components/TransformerPlaceChart';
-import PlaceProfile from './Components/PlaceProfile';
-import TileDetailDialog from './Components/TileDetailDialog';
-import NotificationBell from './Components/NotificationBell';
+import SummaryCards from '../../components/Components/SummaryCards';
+import AreaChart from '../../components/Components/AreaChart';
+import AssetCategoryChart from '../../components/Components/AssetCategoryChart';
+import TransformerPlaceChart from '../Transformers/TransformerPlaceChart';
+import PlaceProfile from '../../components/Components/PlaceProfile';
+import TileDetailDialog from '../../components/Components/TileDetailDialog';
+import ManageNetworkRecordsDialog from '../../components/Components/ManageNetworkRecordsDialog';
+import NetworkLocationDialog from '../../components/Components/NetworkLocationDialog';
+import NotificationBell from '../../components/Components/NotificationBell';
 import PlaceFilter, {
   isPlaceSet,
   placeParams,
   describePlace,
   completePlace,
-} from './Components/PlaceFilter';
-import TransformerMixChart from './Components/TransformerMixChart';
-import ApprovalsDialog from './Components/ApprovalsDialog';
-import HistoryDialog from './Components/HistoryDialog';
-import GlobalSearch from './Components/GlobalSearch';
-import { toArray, num, pick, readUnits, readKva, readAreaName } from './Components/data';
-import { useCurrentUser, canWriteNetwork } from './Components/session';
-import ImportDialog from './Components/ImportDialog';
+} from '../../components/Components/PlaceFilter';
+import TransformerMixChart from '../Transformers/TransformerMixChart';
+import ApprovalsDialog from '../../components/Components/ApprovalsDialog';
+import HistoryDialog from '../../components/Components/HistoryDialog';
+import GlobalSearch from '../../components/Components/GlobalSearch';
+import { toArray, pick, readTransformerRecords } from '../../components/Components/data';
+import { useCurrentUser, canWriteNetwork } from '../../components/Components/session';
+import ImportDialog from '../../components/Components/ImportDialog';
+import AddAssetsDialog from '../Assets/AddAssetsDialog';
+import AddSegmentDialog from '../../components/Components/AddSegmentDialog';
 
 import edlMark from '../Auth/edl-mark.png';
 
 import './Dashbord.css';
+import '../Assets/assets.css';
 
-/* Small inline icon set so the sidebar doesn't need a new dependency.
-   Each is 20x20, inherits color via currentColor, and stroke-based to
-   match a typical nav icon weight. */
 const Icon = {
   Assets: (props) => (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -47,6 +48,22 @@ const Icon = {
       <path d="M4 19v-4" />
       <path d="M19 4h-4" />
       <path d="M19 4v4" />
+    </svg>
+  ),
+  Segments: (props) => (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M5 6h5l4 6h5" />
+      <path d="M5 18h5l4-6" />
+      <circle cx="5" cy="6" r="2" />
+      <circle cx="5" cy="18" r="2" />
+      <circle cx="19" cy="12" r="2" />
+    </svg>
+  ),
+  Patrolling: (props) => (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+      <path d="M11 8v3l2 1.5" />
     </svg>
   ),
   Reports: (props) => (
@@ -101,6 +118,7 @@ const Dashboard = () => {
   const [depotSummary, setDepotSummary] = useState([]);
   const [lineLengths, setLineLengths] = useState([]);
   const [assetCategories, setAssetCategories] = useState([]);
+  const [assetCategoriesError, setAssetCategoriesError] = useState('');
   const [lineByCsc, setLineByCsc] = useState([]);
   const [placeOptions, setPlaceOptions] = useState(null);
 
@@ -126,23 +144,19 @@ const Dashboard = () => {
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [addAssetsOpen, setAddAssetsOpen] = useState(false);
+  const [assetFormOptions, setAssetFormOptions] = useState(null);
+  const [assetFormOptionsError, setAssetFormOptionsError] = useState('');
+  const [addLengthOpen, setAddLengthOpen] = useState(false);
+  const [lengthFormOptions, setLengthFormOptions] = useState(null);
+  const [lengthFormOptionsError, setLengthFormOptionsError] = useState('');
 
   const [tileOpen, setTileOpen] = useState(null);
+  const [locationAction, setLocationAction] = useState(null);
+  const [manageTransformersAction, setManageTransformersAction] = useState(null);
+  const [manageFeedersOpen, setManageFeedersOpen] = useState(false);
 
-  /* The one panel below the tiles. Overview first — the shape of the
-     province in three charts — with everything else a tab away rather
-     than further down the page. */
   const [mainTab, setMainTab] = useState('overview');
-
-  /* Within Overview, the three panels read either as charts or as the
-     tables they are drawn from. Charts first, because the first thing
-     anyone wants from a dashboard is the shape; the table is one click
-     away for whoever needs the figures themselves. */
-  const [panelView, setPanelView] = useState('charts');
-
-  /* The sidebar collapses to a compact rail under 1180px and to an
-     off-canvas drawer under 820px; this tracks whether the drawer is
-     open on small screens. */
   const [navOpen, setNavOpen] = useState(false);
 
   const currentUser = useCurrentUser();
@@ -154,15 +168,6 @@ const Dashboard = () => {
       if (mode === true) setRefreshing(true);
       setError('');
 
-      /*
-       * ONE request, not five.
-       *
-       * Promise.all looks parallel and is, in the browser. The dev
-       * backend is not: `php artisan serve` is PHP's built-in server
-       * and handles one request at a time, so five "parallel" calls
-       * became five Laravel boots in a row while the page sat empty.
-       * /dashboard/bootstrap returns all five datasets from one boot.
-       */
       const { data } = await axiosClient.get('/dashboard/bootstrap');
 
       setAreaTotals(data.area_totals || []);
@@ -198,6 +203,51 @@ const Dashboard = () => {
   }, [loadDashboardData]);
 
   useEffect(() => {
+    if (!addAssetsOpen || assetFormOptions) return undefined;
+
+    let cancelled = false;
+    setAssetFormOptionsError('');
+    axiosClient
+      .get('/network/assets/options')
+      .then(({ data }) => {
+        if (!cancelled) setAssetFormOptions(data);
+      })
+      .catch((requestError) => {
+        if (cancelled) return;
+        console.error('Could not load asset entry options:', requestError);
+        setAssetFormOptionsError(
+          requestError.response
+            ? `The server returned ${requestError.response.status} while loading asset options.`
+            : 'Could not reach the API while loading asset options.'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [addAssetsOpen, assetFormOptions]);
+
+  const loadLengthFormOptions = useCallback(async () => {
+    setLengthFormOptionsError('');
+    try {
+      const { data } = await axiosClient.get('/network/form-options');
+      setLengthFormOptions(data);
+    } catch (requestError) {
+      console.error('Could not load length entry options:', requestError);
+      setLengthFormOptions(null);
+      setLengthFormOptionsError(
+        requestError.response
+          ? `The server returned ${requestError.response.status} while loading length options.`
+          : 'Could not reach the API while loading length options.'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (addLengthOpen && !lengthFormOptions) loadLengthFormOptions();
+  }, [addLengthOpen, lengthFormOptions, loadLengthFormOptions]);
+
+  useEffect(() => {
     const quiet = () => {
       if (document.visibilityState !== 'visible') return;
       loadDashboardData('quiet');
@@ -217,6 +267,18 @@ const Dashboard = () => {
     loadDashboardData(true);
   }, [loadDashboardData]);
 
+  const onLocationCreated = useCallback((message) => {
+    setNotice(message);
+    onDataChanged();
+    axiosClient
+      .get('/network/form-options')
+      .then(({ data }) => setPlaceOptions(data))
+      .catch((requestError) => {
+        console.error('Could not refresh dashboard location options:', requestError);
+        setNotice('The location was added, but the place filters could not be refreshed. Refresh the dashboard.');
+      });
+  }, [onDataChanged]);
+
   useEffect(() => {
     axiosClient
       .get('/network/form-options')
@@ -226,6 +288,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     let cancelled = false;
+    setAssetCategoriesError('');
 
     axiosClient
       .get('/network/assets/catalog', {
@@ -238,8 +301,12 @@ const Dashboard = () => {
       .then(({ data }) => {
         if (!cancelled) setAssetCategories(data || []);
       })
-      .catch(() => {
-        if (!cancelled) setAssetCategories([]);
+      .catch((requestError) => {
+        console.error('Could not load dashboard component details:', requestError);
+        if (!cancelled) {
+          setAssetCategories([]);
+          setAssetCategoriesError('Unable to load component details. Refresh the dashboard or check your access.');
+        }
       });
 
     return () => {
@@ -300,8 +367,6 @@ const Dashboard = () => {
     return () => clearTimeout(t);
   }, [welcome]);
 
-  // Close the mobile nav drawer whenever the viewport grows back past
-  // the breakpoint, so it never gets stuck open on rotate/resize.
   useEffect(() => {
     const onResize = () => {
       if (window.innerWidth > 820) setNavOpen(false);
@@ -370,6 +435,22 @@ const Dashboard = () => {
     return toArray(lineLengths).filter(matchPlace);
   }, [place.cscId, lineByCsc, lineLengths, matchPlace]);
 
+  const shownAreaCount = useMemo(() => {
+    if (!placeOptions) return undefined;
+    const areas = toArray(placeOptions?.areas);
+    if (place.cscId) {
+      const areaId = cscById.get(String(place.cscId))?.area_id;
+      return areas.some((area) => String(area.area_id) === String(areaId)) ? 1 : 0;
+    }
+    if (place.areaId) {
+      return areas.some((area) => String(area.area_id) === String(place.areaId)) ? 1 : 0;
+    }
+    const provinceAreas = place.provinceId
+      ? areas.filter((area) => String(area.province_id) === String(place.provinceId))
+      : areas;
+    return provinceAreas.length;
+  }, [placeOptions, place.cscId, place.areaId, place.provinceId, cscById]);
+
   const focusAreaId =
     place.areaId ||
     (place.cscId ? String(cscById.get(String(place.cscId))?.area_id ?? '') : '');
@@ -382,71 +463,10 @@ const Dashboard = () => {
       .map((r) => ({
         key: pick(r, 'csc_id'),
         label: pick(r, 'csc_name') || 'Unknown',
-        value: readUnits(r),
+        value: readTransformerRecords(r),
       }));
   }, [depotSummary, focusAreaId]);
 
-  /* ------------------------------------------- the panels, as tables
-     The same numbers the three charts draw. Built here rather than
-     inside the chart components so the table and the chart can never
-     disagree: one set of rows, two ways of reading it. */
-
-  const placeTableRows = useMemo(() => {
-    if (focusAreaId) {
-      return areaCscRows.map((r) => ({
-        key: `csc-${r.key}`,
-        id: r.key,
-        name: r.label,
-        units: r.value,
-      }));
-    }
-
-    return toArray(shownAreaTotals).map((r) => ({
-      key: `area-${pick(r, 'area_id')}`,
-      id: pick(r, 'area_id'),
-      name: readAreaName(r),
-      units: readUnits(r),
-      kva: readKva(r),
-    }));
-  }, [focusAreaId, areaCscRows, shownAreaTotals]);
-
-  const categoryTableRows = useMemo(
-    () =>
-      toArray(assetCategories).map((cat) => ({
-        key: `cat-${cat.category_id}`,
-        name: cat.category_name,
-        counted: num(
-          (cat.by_unit || []).find((u) => u.unit_of_measure === 'nos')?.quantity
-        ),
-        km: num(
-          (cat.by_unit || []).find((u) => u.unit_of_measure === 'km')?.quantity
-        ),
-        records: num(cat.records),
-      })),
-    [assetCategories]
-  );
-
-  const typeTableRows = useMemo(() => {
-    const m = new Map();
-    for (const r of toArray(shownMix)) {
-      const type = pick(r, 'transformer_type') || 'Unspecified';
-      const cur = m.get(type) || { units: 0, kva: 0 };
-      cur.units += num(pick(r, 'unit_count', 'transformer_units'));
-      cur.kva += num(pick(r, 'installed_kva'));
-      m.set(type, cur);
-    }
-    return Array.from(m, ([name, v]) => ({
-      key: `t-${name}`,
-      name,
-      units: v.units,
-      kva: v.kva,
-    })).filter((r) => r.units > 0);
-  }, [shownMix]);
-
-  /* A CSC has no places inside it, so that tab is absent there rather
-     than present and empty. If the tab in hand is one this place does
-     not offer — you were looking at CSCs and then opened one — Overview
-     stands in. */
   const profileLevel = profilePlace.cscId
     ? 'csc'
     : profilePlace.areaId
@@ -462,8 +482,6 @@ const Dashboard = () => {
           label: profileLevel === 'province' ? 'Areas' : 'CSCs',
         },
         { key: 'feeders', label: 'Feeders' },
-        { key: 'assets', label: 'Assets held' },
-        { key: 'segments', label: 'Segments' },
       ].filter(Boolean),
     [profileLevel]
   );
@@ -483,8 +501,9 @@ const Dashboard = () => {
   const handleLogout = async () => {
     try {
       await axiosClient.post('/auth/logout');
-    } catch {
-      // The UI still logs the user out even if the API call fails.
+    } catch (logoutError) {
+      setError(logoutError.response?.data?.message || 'Could not sign out. Please try again.');
+      return;
     }
 
     localStorage.removeItem('ceb_token');
@@ -525,22 +544,83 @@ const Dashboard = () => {
   }
 
   const navItems = [
-    { key: 'assets', label: 'Assets', icon: Icon.Assets, onClick: () => navigate('/assets'), title: 'Every asset the province holds, and one transformer in detail' },
-    { key: 'length', label: 'HV Length', icon: Icon.Length, onClick: () => navigate('/hv-length'), title: 'HV length by province, area, CSC and feeder' },
-    { key: 'reports', label: 'Reports', icon: Icon.Reports, onClick: () => navigate('/reports'), title: 'Build a report, download it, or keep a dated copy in the project' },
     {
-      key: 'import',
-      label: 'Import',
-      icon: Icon.Import,
-      onClick: () => setImportOpen(true),
+      key: 'assets',
+      label: 'Add assets',
+      icon: Icon.Assets,
+      onClick: () => setAddAssetsOpen(true),
       disabled: !mayWrite,
       title: mayWrite
-        ? 'Load a spreadsheet of segments'
-        : 'Your role cannot load data. An administrator can widen your access.',
+        ? 'Open the asset entry form'
+        : 'Your role does not allow recording assets.',
+    },
+    {
+      key: 'length',
+      label: 'Add length',
+      icon: Icon.Length,
+      onClick: () => setAddLengthOpen(true),
+      disabled: !mayWrite,
+      title: mayWrite
+        ? 'Open the length entry form'
+        : 'Your role does not allow recording line.',
     },
   ];
 
+  navItems.push({
+    key: 'segments',
+    label: 'Segments',
+    icon: Icon.Segments,
+    onClick: () => navigate('/segments'),
+    title: 'Search segments and manage map images',
+  });
+
+  navItems.push({
+    key: 'line-patrolling',
+    label: 'Line Patrolling',
+    icon: Icon.Patrolling,
+    onClick: () => navigate('/line-patrolling'),
+    title: 'Inspect and monitor power lines',
+  });
+
+  if (isAdmin || ['CE', 'EE'].includes(currentUser?.role)) {
+    navItems.push({
+      key: 'reports',
+      label: 'Reports',
+      icon: Icon.Reports,
+      onClick: () => navigate('/reports'),
+      title: 'Build a report, download it, or keep a dated copy in the project',
+    });
+  }
+
+  if (isAdmin || currentUser?.role === 'CE') {
+    navItems.push({
+      key: 'history',
+      label: 'History',
+      icon: Icon.History,
+      onClick: () => setHistoryOpen(true),
+      title: 'What changed, who changed it, and what it was before',
+    });
+  }
+
+  navItems.push({
+    key: 'import',
+    label: 'Import',
+    icon: Icon.Import,
+    onClick: () => setImportOpen(true),
+    disabled: !mayWrite,
+    title: mayWrite
+      ? 'Load a spreadsheet of segments'
+      : 'Your role cannot load data. An administrator can widen your access.',
+  });
+
   if (isAdmin) {
+    navItems.push({
+      key: 'users',
+      label: 'User management',
+      icon: Icon.Assets,
+      onClick: () => navigate('/admin/users'),
+      title: 'Create users, assign roles and scope, and reset passwords',
+    });
     navItems.push({
       key: 'approvals',
       label: 'Approvals',
@@ -554,19 +634,8 @@ const Dashboard = () => {
     });
   }
 
-  /* Below Approvals, and open to everyone signed in. A record only the
-     person who might want to hide something can read is not a record. */
-  navItems.push({
-    key: 'history',
-    label: 'History',
-    icon: Icon.History,
-    onClick: () => setHistoryOpen(true),
-    title: 'What changed, who changed it, and what it was before',
-  });
-
   return (
     <div className={`dashboard-page${refreshing ? ' is-refreshing' : ''}`}>
-      {/* ================= HEADER ================= */}
       <header className="dashboard-header">
         <div className="dashboard-identity">
           <button
@@ -577,7 +646,6 @@ const Dashboard = () => {
             &larr; Back
           </button>
 
-          {/* Mobile-only nav toggle for the sidebar drawer. */}
           <button
             type="button"
             className="dashboard-nav-toggle"
@@ -604,8 +672,6 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* Search and refresh sit together, since refreshing is the
-            other thing someone reaches for right after searching. */}
         <div className="dashboard-header-tools">
           <GlobalSearch />
 
@@ -740,12 +806,11 @@ const Dashboard = () => {
             lineLengths={shownLengths}
             scopeLabel={scopeLabel}
             onOpen={setTileOpen}
+            canAdd={isAdmin}
+            onAdd={setLocationAction}
+            areaCount={shownAreaCount}
           />
 
-          {/* ONE panel below the tiles, not a row of charts and then a
-              second card of tables. Between them they made the dashboard
-              something you scrolled through rather than looked at, and
-              only ever one of them was the thing being asked about. */}
           <section className="dashboard-card dashboard-panel">
             <div className="register-toolbar">
               <div className="register-tabs" role="tablist" aria-label="Dashboard detail">
@@ -763,36 +828,17 @@ const Dashboard = () => {
                 ))}
               </div>
 
-              <div className="register-toolbar-right">
-                {mainTab === 'overview' && (
-                  <div className="register-tabs" role="tablist" aria-label="How to show the overview">
-                    {[
-                      { key: 'charts', label: 'Charts' },
-                      { key: 'tables', label: 'Tables' },
-                    ].map((option) => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={panelView === option.key}
-                        className={`register-tab${panelView === option.key ? ' is-active' : ''}`}
-                        onClick={() => setPanelView(option.key)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  className="dash-btn-quiet dash-btn-sm"
-                  onClick={() => navigate('/hv-length#register')}
-                  title="Every row of the register, with Report, Import and + HV Length"
-                >
-                  Full register &rarr;
-                </button>
-              </div>
+              {mainTab === 'feeders' && mayWrite && (
+                <div className="register-toolbar-right">
+                  <button
+                    type="button"
+                    className="dash-btn-primary dash-btn-sm"
+                    onClick={() => setManageFeedersOpen(true)}
+                  >
+                    Manage feeders
+                  </button>
+                </div>
+              )}
             </div>
 
             {mainTab !== 'overview' ? (
@@ -803,97 +849,74 @@ const Dashboard = () => {
                 lineLengths={lineLengths}
                 lineByCsc={lineByCsc}
                 assetCategories={assetCategories}
+                assetCategoriesError={assetCategoriesError}
                 dataVersion={dataVersion}
                 onPickPlace={changePlace}
                 tab={mainTab}
               />
             ) : (
-              <div className={`dashboard-charts${panelView === 'tables' ? ' is-tables' : ''}`}>
+              <div className="dashboard-charts">
                 <section className="dashboard-panel-cell">
                   {focusAreaId ? (
                     <>
                       <div className="card-header">
-                        <h2>Transformers by CSC</h2>
-                        <p>
-                          CSCs in {focusAreaName || 'this'} area
-                          {place.cscId ? ' — the chosen CSC highlighted' : ''}
-                        </p>
+                        <div>
+                          <h2>Transformers by CSC</h2>
+                          <p>
+                            CSCs in {focusAreaName || 'this'} area
+                            {place.cscId ? ' — the chosen CSC highlighted' : ''}
+                          </p>
+                        </div>
+                        {mayWrite && (
+                          <div className="dashboard-card-actions">
+                            <button type="button" className="dash-btn-quiet dash-btn-sm" onClick={() => setManageTransformersAction('list')}>
+                              Edit / Retire
+                            </button>
+                            <button type="button" className="dash-btn-primary dash-btn-sm" onClick={() => setManageTransformersAction('add')}>
+                              + Add transformer
+                            </button>
+                          </div>
+                        )}
                       </div>
 
-                      {panelView === 'charts' ? (
-                        <TransformerPlaceChart
-                          rows={areaCscRows}
-                          highlightKey={place.cscId}
-                          emptyMessage="No transformers recorded in this area."
-                          onPick={(cscId) =>
-                            changePlace(
-                              completePlace({ provinceId: '', areaId: '', cscId: String(cscId) }, placeOptions)
-                            )
-                          }
-                        />
-                      ) : (
-                        <DataTable
-                          columns={[
-                            { key: 'name', label: 'CSC' },
-                            { key: 'units', label: 'Transformers', numeric: true, total: 'sum', share: true },
-                          ]}
-                          rows={placeTableRows}
-                          rowKey={(r) => r.key}
-                          initialSortKey="units"
-                          footerLabel="Total"
-                          emptyMessage="No transformers recorded in this area."
-                          dense
-                          maxHeight={178}
-                          isRowActive={(r) => String(r.id) === String(place.cscId)}
-                          isRowMuted={(r) => r.units === 0}
-                          onRowClick={(r) =>
-                            changePlace(
-                              completePlace({ provinceId: '', areaId: '', cscId: String(r.id) }, placeOptions)
-                            )
-                          }
-                          rowTitle={(r) => `Open ${r.name}`}
-                        />
-                      )}
+                      <TransformerPlaceChart
+                        rows={areaCscRows}
+                        highlightKey={place.cscId}
+                        emptyMessage="No transformers recorded in this area."
+                        onPick={(cscId) =>
+                          changePlace(
+                            completePlace({ provinceId: '', areaId: '', cscId: String(cscId) }, placeOptions)
+                          )
+                        }
+                      />
                     </>
                   ) : (
                     <>
                       <div className="card-header">
-                        <h2>Transformers by Area</h2>
-                        <p>Units recorded in each operational area</p>
+                        <div>
+                          <h2>Transformers by Area</h2>
+                          <p>Units recorded in each operational area</p>
+                        </div>
+                        {mayWrite && (
+                          <div className="dashboard-card-actions">
+                            <button type="button" className="dash-btn-quiet dash-btn-sm" onClick={() => setManageTransformersAction('list')}>
+                              Edit / Retire
+                            </button>
+                            <button type="button" className="dash-btn-primary dash-btn-sm" onClick={() => setManageTransformersAction('add')}>
+                              + Add transformer
+                            </button>
+                          </div>
+                        )}
                       </div>
 
-                      {panelView === 'charts' ? (
-                        <AreaChart
-                          data={shownAreaTotals}
-                          onPick={(areaId) =>
-                            changePlace(
-                              completePlace({ provinceId: '', areaId: String(areaId), cscId: '' }, placeOptions)
-                            )
-                          }
-                        />
-                      ) : (
-                        <DataTable
-                          columns={[
-                            { key: 'name', label: 'Area' },
-                            { key: 'units', label: 'Transformers', numeric: true, total: 'sum', share: true },
-                            { key: 'kva', label: 'kVA', numeric: true, total: 'sum' },
-                          ]}
-                          rows={placeTableRows}
-                          rowKey={(r) => r.key}
-                          initialSortKey="units"
-                          footerLabel="Total"
-                          emptyMessage="No transformers recorded."
-                          dense
-                          maxHeight={178}
-                          isRowMuted={(r) => r.units === 0}
-                          onRowClick={(r) =>
-                            changePlace(
-                              completePlace({ provinceId: '', areaId: String(r.id), cscId: '' }, placeOptions)
-                            )
-                          }
-                          rowTitle={(r) => `Open ${r.name}`}
-                        />
-                      )}
+                      <AreaChart
+                        data={shownAreaTotals}
+                        onPick={(areaId) =>
+                          changePlace(
+                            completePlace({ provinceId: '', areaId: String(areaId), cscId: '' }, placeOptions)
+                          )
+                        }
+                      />
                     </>
                   )}
                 </section>
@@ -908,28 +931,7 @@ const Dashboard = () => {
                     </p>
                   </div>
 
-                  {panelView === 'charts' ? (
-                    <AssetCategoryChart data={assetCategories} />
-                  ) : (
-                    <DataTable
-                      columns={[
-                        { key: 'name', label: 'Main asset' },
-                        { key: 'counted', label: 'Counted nos', numeric: true, total: 'sum' },
-                        { key: 'km', label: 'Line km', numeric: true, decimals: 2, total: 'sum' },
-                        { key: 'records', label: 'Records', numeric: true, total: 'sum' },
-                      ]}
-                      rows={categoryTableRows}
-                      rowKey={(r) => r.key}
-                      initialSortKey="counted"
-                      footerLabel="Total"
-                      emptyMessage="No assets recorded here."
-                      dense
-                      maxHeight={178}
-                      isRowMuted={(r) => r.records === 0}
-                      onRowClick={() => navigate('/assets')}
-                      rowTitle={() => 'Open the Assets page'}
-                    />
-                  )}
+                  <AssetCategoryChart data={assetCategories} />
                 </section>
 
                 <section className="dashboard-panel-cell">
@@ -938,28 +940,11 @@ const Dashboard = () => {
                     <p>
                       {placeActive
                         ? `Transformer types in ${scopeLabel}`
-                        : 'How the units split between distribution, bulk and generation'}
+                        : 'How records split between distribution, bulk and generation'}
                     </p>
                   </div>
 
-                  {panelView === 'charts' ? (
-                    <TransformerMixChart data={shownMix} />
-                  ) : (
-                    <DataTable
-                      columns={[
-                        { key: 'name', label: 'Type' },
-                        { key: 'units', label: 'Units', numeric: true, total: 'sum', share: true },
-                        { key: 'kva', label: 'Installed kVA', numeric: true, total: 'sum' },
-                      ]}
-                      rows={typeTableRows}
-                      rowKey={(r) => r.key}
-                      initialSortKey="units"
-                      footerLabel="All types"
-                      emptyMessage="No transformers recorded here."
-                      dense
-                      maxHeight={178}
-                    />
-                  )}
+                  <TransformerMixChart data={shownMix} />
                 </section>
               </div>
             )}
@@ -996,6 +981,70 @@ const Dashboard = () => {
         lineLengths={lineLengths}
         lineByCsc={lineByCsc}
         onPickPlace={changePlace}
+        canManage={mayWrite}
+        dataVersion={dataVersion}
+        onDataChanged={onDataChanged}
+      />
+
+      {locationAction && (
+        <NetworkLocationDialog
+          kind={locationAction}
+          place={completePlace(place, placeOptions)}
+          placeOptions={placeOptions}
+          onClose={() => setLocationAction(null)}
+          onCreated={onLocationCreated}
+        />
+      )}
+
+      {manageTransformersAction && (
+        <ManageNetworkRecordsDialog
+          kind="transformers"
+          place={completePlace(place, placeOptions)}
+          placeOptions={placeOptions}
+          initialAction={manageTransformersAction === 'add' ? 'add' : 'list'}
+          onClose={() => setManageTransformersAction(null)}
+          onChanged={(message) => {
+            setNotice(message);
+            onDataChanged();
+          }}
+        />
+      )}
+
+      {manageFeedersOpen && (
+        <ManageNetworkRecordsDialog
+          kind="feeders"
+          place={completePlace(place, placeOptions)}
+          placeOptions={placeOptions}
+          onClose={() => setManageFeedersOpen(false)}
+          onChanged={(message) => {
+            setNotice(message);
+            onDataChanged();
+          }}
+        />
+      )}
+
+      <AddAssetsDialog
+        open={addAssetsOpen}
+        options={assetFormOptions}
+        optionsError={assetFormOptionsError}
+        onClose={() => setAddAssetsOpen(false)}
+        onSaved={(result) => {
+          if (result.message) setNotice(result.message);
+          onDataChanged();
+        }}
+      />
+
+      <AddSegmentDialog
+        open={addLengthOpen}
+        options={lengthFormOptions}
+        optionsError={lengthFormOptionsError}
+        onRetryOptions={loadLengthFormOptions}
+        onClose={() => setAddLengthOpen(false)}
+        onSaved={(message) => {
+          setAddLengthOpen(false);
+          setNotice(message);
+          onDataChanged();
+        }}
       />
 
       <ImportDialog

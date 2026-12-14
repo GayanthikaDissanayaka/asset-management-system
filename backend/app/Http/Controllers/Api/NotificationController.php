@@ -22,7 +22,7 @@ class NotificationController extends Controller
      * The inbox, plus the live count of waiting access requests.
      *
      * The badge is driven by `pending_requests` -- counted straight from
-     * v_pending_users -- rather than by unread notifications. A request
+     * users -- rather than by unread notifications. A request
      * made before an administrator's account existed has no notification
      * addressed to them, and the badge must still not say zero while
      * someone is waiting.
@@ -41,7 +41,10 @@ class NotificationController extends Controller
                 ->count(),
 
             'pending_requests' => $isAdmin
-                ? DB::table('v_pending_users')->count()
+                ? DB::table('users')
+                    ->where('registration_source', 'SELF_REGISTERED')
+                    ->where('scope_assigned', 0)
+                    ->count()
                 : 0,
 
             'items' => $mine()

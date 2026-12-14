@@ -69,7 +69,17 @@ class IdSequence
             );
         }
 
-        $next = (int) $row->last_number + 1;
+        // SQL imports and restores can leave the counter behind the
+        // highest stored key; reconcile before allocating the next code.
+        $wrappedColumn = DB::connection()->getQueryGrammar()->wrap($row->id_column);
+        $tableMaximum = DB::table($table)
+            ->where($row->id_column, 'like', $row->id_prefix . '-%')
+            ->selectRaw(
+                "MAX(CAST(SUBSTRING({$wrappedColumn}, ?) AS UNSIGNED)) AS sequence_max",
+                [strlen($row->id_prefix) + 2]
+            )
+            ->value('sequence_max');
+        $next = max((int) $row->last_number, (int) $tableMaximum) + 1;
 
         DB::table('id_sequences')
             ->where('table_name', $table)

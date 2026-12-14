@@ -1,0 +1,350 @@
+.segments-page {
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.segments-page .dashboard-identity {
+  gap: 12px;
+}
+
+.segments-page .dashboard-identity h1 {
+  margin: 0;
+  color: #fff;
+  font-size: 18px;
+}
+
+.segments-page .dashboard-identity p {
+  margin: 2px 0 0;
+  color: rgba(255, 255, 255, .82);
+  font-size: 12px;
+}
+
+.segments-page .dashboard-logo {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.segments-toolbar,
+.segments-gallery-card,
+.segments-results {
+  padding: 12px;
+}
+
+.segments-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, .8fr) minmax(320px, 1.2fr);
+  align-items: start;
+  gap: 10px 16px;
+}
+
+.segments-toolbar h2,
+.segments-section-heading h2,
+.segments-empty h3 {
+  margin: 0;
+  color: var(--dash-ink);
+  font-size: 16px;
+}
+
+.segments-toolbar p,
+.segments-section-heading p,
+.segments-upload-box p,
+.segments-empty p {
+  margin: 5px 0 0;
+  color: var(--dash-ink-muted);
+  font-size: 13px;
+}
+
+.segments-search {
+  display: block;
+  width: 100%;
+}
+
+.segments-search-panel {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.segments-search input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--dash-line-strong);
+  border-radius: 8px;
+  color: var(--dash-ink);
+  font: inherit;
+}
+
+.segments-results {
+  max-height: 230px;
+  margin-top: 8px;
+  padding: 12px;
+  overflow: auto;
+}
+
+.segments-results .segments-section-heading {
+  margin-bottom: 8px;
+}
+
+.segments-results .segments-section-heading h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.segments-results .segments-section-heading p {
+  margin: 3px 0 0;
+  font-size: 11px;
+}
+
+.segments-results .segments-result-list {
+  margin-top: 0;
+}
+
+.segments-results .segments-mapping-note {
+  margin-bottom: 0;
+}
+
+.segments-message {
+  padding: 12px 16px;
+  border: 1px solid #a8dfc4;
+  border-radius: 9px;
+  background: #edfaf3;
+  color: #12633d;
+}
+
+.segments-message.is-error {
+  border-color: #edb9c1;
+  background: #fff2f4;
+  color: #8b1730;
+}
+
+.segments-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.segments-upload-box {
+  margin: 10px 0 0;
+  padding: 10px;
+  border: 1px dashed var(--dash-line-strong);
+  border-radius: 10px;
+  background: #fcfafb;
+}
+
+.segments-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 12px;
+  color: var(--dash-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.segments-result-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.segments-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 13px;
+  border: 1px solid var(--dash-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--dash-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.segments-result span {
+  color: var(--dash-ink-muted);
+  font-size: 12px;
+}
+
+.segments-result.is-selected {
+  border-color: var(--dash-maroon);
+  box-shadow: 0 0 0 2px rgba(107, 0, 44, .1);
+}
+
+.segments-mapping-note {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--dash-maroon);
+  background: #faf5f7;
+  color: var(--dash-ink-soft);
+  font-size: 13px;
+}
+
+/* The sheets wrap into rows rather than scrolling sideways: seventeen
+   cards in one strip hid most of them off to the right. */
+.segments-image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding: 2px;
+}
+
+.segments-image-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--dash-line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.segments-image-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: #f2eef0;
+  cursor: zoom-in;
+}
+
+.segments-image-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.segments-pdf-preview {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  background: linear-gradient(135deg, #f6edf0, #fff);
+  color: var(--dash-maroon);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+
+.segments-image-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+/* Two lines, so "BADULLA AREA - HALIELA CSC" can be read. */
+.segments-image-meta span {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.segments-delete-button {
+  flex: 0 0 auto;
+  border: 0;
+  background: none;
+  color: #a3223c;
+  font: inherit;
+  cursor: pointer;
+}
+
+.segments-delete-button:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+
+.segments-empty {
+  padding: 20px 0;
+  color: var(--dash-ink-muted);
+  text-align: center;
+}
+
+.segments-empty-box {
+  margin-top: 18px;
+  padding: 42px 14px;
+  border: 1px dashed var(--dash-line-strong);
+  border-radius: 10px;
+  background: #fcfafb;
+}
+
+.segments-lightbox {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px 24px 24px;
+  background: rgba(24, 8, 15, .92);
+}
+
+.segments-lightbox img {
+  max-width: min(96vw, 1400px);
+  max-height: 82vh;
+  object-fit: contain;
+}
+
+.segments-pdf-viewer {
+  width: min(96vw, 1400px);
+  height: 82vh;
+  border: 0;
+  background: #fff;
+}
+
+.segments-lightbox p {
+  margin: 0;
+  color: #fff;
+}
+
+.segments-lightbox-close {
+  position: absolute;
+  top: 12px;
+  right: 20px;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-size: 36px;
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .segments-toolbar {
+    align-items: stretch;
+    grid-template-columns: 1fr;
+  }
+
+  .segments-result {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .segments-search {
+    width: 100%;
+  }
+
+  .segments-section-heading {
+    align-items: flex-start;
+  }
+
+  .segments-pending {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

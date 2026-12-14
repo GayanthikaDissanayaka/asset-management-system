@@ -31,6 +31,7 @@ class Asset extends Model
     protected $fillable = [
         'asset_code',
         'asset_type_id',
+        'csc_id',
         'node_id',
         'segment_id',
         'oriented_to_segment_id',

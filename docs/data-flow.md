@@ -20,14 +20,32 @@ Nothing else writes. Everything not listed here is a `SELECT`.
 | **Handler** | `AssetExplorerController::storeRecords()` |
 | **Who may** | roles allowed to write network data |
 
-**Writes two tables, in one transaction, one pair of rows per line of the form.**
+**One row per line of the form, in one transaction, in the table for the
+line's category:**
+
+| Category | Table | Key |
+|---|---|---|
+| Pole | `poles` | `pole_id` — `POL-00016` |
+| Powerline | `power_lines` | `line_id` — `PWL-00030` |
+| Generators | `generators` | `generator_id` — `GEN-00004` |
+| anything else (Gantry, substations) | `assets` | `asset_id` — `AST-0074` |
+| Switchgear | refused here — see section 2a | |
+
+`poles`, `power_lines` and `generators` take the same values as `assets`
+below where they have the column (no `asset_code`, `capacity_kva`; only
+`power_lines` has `unit_of_measure`). They have no audit trigger, so the
+handler writes their `audit_log` row itself.
+
+Rows in those three tables carrying `asset_id` are copies of `assets` rows
+made when the tables were created. `AssetRegister` reads only the rows
+without `asset_id`, because the `assets` originals are still counted.
 
 ### `assets` — current state, edited later
 
 | Column | Comes from |
 |---|---|
 | `asset_id` | **generated** by `IdSequence::next('assets')` — `AST-0072` |
-| `asset_code` | **generated**: `{csc_code}-{type_code}-{next number}` |
+| `asset_code` | **generated**: `{csc_code}-{type_code}-{next number}` (assets only) |
 | `asset_type_id` | the line's Asset type dropdown |
 | `csc_id` | the CSC dropdown (one CSC for the whole form) |
 | `quantity` | the line's Quantity box |
@@ -82,6 +100,37 @@ thing with a serial number, not a quantity.
 
 The same entry in the history log, with `transformer_id` pointing at the
 row just created and `asset_id` left `NULL`.
+
+---
+
+## 2a. Record switchgear
+
+| | |
+|---|---|
+| **Screen** | Assets page → **+ Add assets** → a switchgear type |
+| **File** | `frontend/src/pages/Assets/AddAssetsDialog.jsx` |
+| **Endpoint** | `POST /api/network/switchgear` |
+| **Handler** | `SwitchgearEntryController::store()` |
+
+Like transformers, each switch is one unit known by the code on it. A
+switch code already in the register is refused.
+
+### `switchgear` — one row per physical unit
+
+| Column | Comes from |
+|---|---|
+| `switchgear_id` | **generated** by `IdSequence::next('switchgear')` — `SWG-01356` |
+| `switch_code` | the line's Switch code box |
+| `switch_name` | the line's Name box (blank → `NULL`) |
+| `nearest_substation` | the line's Nearest substation box (blank → `NULL`) |
+| `asset_type_id` | the line's Asset type dropdown |
+| `csc_id` | the CSC dropdown |
+| `remarks` | the form footer |
+| `status` | fixed `ACTIVE` |
+| `source_file` | fixed `dashboard-entry` |
+
+The table has no condition or install-date column, so those are not kept
+for switchgear. One `audit_log` row per switch is written by the handler.
 
 ---
 
@@ -152,7 +201,9 @@ reported as a clash and skipped, not overwritten.
 | **Endpoint** | `POST /api/network/reports/save` |
 | **Handler** | `SpreadsheetController::saveReport()` |
 
-Writes a **file** to the project's `reports/` folder. No table.
+Writes an Excel **file** to a per-user folder under `reports/`. Each signed-in
+reader can list and download only their own saved reports; the generated files
+are excluded from version control.
 
 ---
 
@@ -160,12 +211,60 @@ Writes a **file** to the project's `reports/` folder. No table.
 
 | Screen | Endpoint | Writes |
 |---|---|---|
-| Register | `POST /api/auth/register` | `users` (pending, no role yet) |
-| Login | `POST /api/auth/login` | `personal_access_tokens` |
-| Logout | `POST /api/auth/logout` | deletes the current token |
-| Forgot / reset password | `POST /api/auth/forgot-password`, `/reset-password` | `password_resets`, then `users.password_hash` |
-| Approvals dialog | `POST /api/admin/users/{user}/approve` · `/decline` | `users.role_id`, `users.csc_id`, `users.status` |
+| Public registration | `POST /api/auth/register` | Adds a pending Guest account |
+| Registration options | `GET /api/auth/registration-options` | Reads areas and requestable roles |
+| Sign in | `POST /api/auth/login` | Session |
+| Set new password | `POST /api/auth/change-password` | `users.password_hash`, `users.must_change_password` |
+| Sign out | `POST /api/auth/logout` | Ends current session |
+| Admin user management | `POST /api/admin/users` | Creates users with one-time temporary credentials |
+| Reset password | `POST /api/admin/users/{userId}/reset-password` | Sets a new temporary password and requires change |
+| Approvals dialog | `POST /api/admin/users/{user}/approve` · `/decline` | Updates user status and scope |
 | Notification bell | `POST /api/notifications/{id}/read` · `/read-all` | `notifications.read_at` |
+
+Self-registered accounts are limited to the public summary until an Admin
+approves the requested role and assigns scope. They cannot select their active
+role or scope. Admin user creation and password resets remain Admin-only;
+temporary passwords are returned once and only their hashes are stored.
+
+## 7. Record a line patrol
+
+| | |
+|---|---|
+| **Screen** | Dashboard → **Line Patrolling** |
+| **File** | `frontend/src/pages/LinePetrol/LinePetrol.jsx` |
+| **Endpoints** | `GET /api/network/segments`, `GET /api/network/map-images`, `/api/network/line-patrol/...` |
+| **Who may** | any signed-in user may record a patrol; ADMIN, AREA_ENGINEER, and ENGINEER may add or remove diagram positions |
+
+The screen loads the selected feeder's real segments, reuses their uploaded
+PDFs and segment markers, and lists assets assigned to the segment or its
+endpoint nodes. Asset positions are stored in
+`line_patrol_asset_positions`; a patrol can be recorded only after the asset
+has a diagram position. Patrol condition, date, notes, and the signed-in
+recorder are appended to `line_patrol_records`. A patrol does not overwrite
+the asset register's current condition.
+
+The additive schema is in
+`backend/database/migrations/2026_10_05_000002_create_line_patrol_tables.php`.
+If the database was imported from SQL and the historical migrations are still
+pending, run this migration alone from `backend/`:
+
+```sh
+php artisan migrate --path=database/migrations/2026_10_05_000002_create_line_patrol_tables.php
+```
+
+## 8. Manage transformers and feeders from the dashboard
+
+| Screen | Endpoints | Effect |
+|---|---|---|
+| Dashboard → Transformers tile → **Manage transformers** | `POST` / `PUT` / `DELETE /api/network/transformers...` | Add or edit an individual transformer; Delete marks it `RETIRED` |
+| Dashboard → Feeders tab → **Manage feeders** | `GET /api/feeders`; `POST` / `PUT` / `DELETE /api/network/feeders...` | Add or edit feeder details; Delete marks it `RETIRED` |
+
+Both records stay in the database so linked segments and history are
+preserved. A retired transformer no longer contributes to active
+transformer totals; a retired feeder remains linked to existing segments
+but is omitted from feeder choices for new segment entries. These writes
+are restricted to ADMIN, AREA_ENGINEER, and ENGINEER and are recorded in
+`audit_log`.
 
 ---
 

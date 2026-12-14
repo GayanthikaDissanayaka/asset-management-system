@@ -5,10 +5,15 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Role;
 use App\Models\User;
+use App\Support\AuthAudit;
+use App\Support\LoginAccess;
+use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Auth\Notifications\ResetPassword as ResetPasswordNotification;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -16,166 +21,249 @@ class AuthController extends Controller
 {
     private const MAX_FAILED_ATTEMPTS = 5;
     private const LOCK_MINUTES = 15;
+    private const ACTIVE_ROLE_CODES = ['ADMIN', 'DRAFTSMAN', 'ES', 'CE', 'EE', 'GUEST'];
 
-    /**
-     * Roles an applicant may ask for. ADMIN is absent on purpose: nobody
-     * requests administrator through a public form.
-     */
-    private const REQUESTABLE_ROLES = ['AREA_ENGINEER', 'ENGINEER', 'TECHNICIAN', 'VIEWER'];
-
-    /**
-     * What the sign-up form needs to fill its pickers.
-     *
-     * Public, because it is needed before anyone has an account.
-     */
     public function registrationOptions()
     {
         return response()->json([
             'areas' => DB::table('areas')
                 ->select('area_id', 'area_code', 'area_name')
-                ->where('is_active', 1)
                 ->orderBy('area_name')
                 ->get(),
-
-            'cscs' => DB::table('csc_depots')
-                ->select('csc_id', 'area_id', 'csc_code', 'csc_name')
-                ->where('is_active', 1)
-                ->orderBy('csc_name')
-                ->get(),
-
-            'roles' => DB::table('roles')
-                ->select('role_id', 'role_code', 'role_name', 'description')
-                ->whereIn('role_code', self::REQUESTABLE_ROLES)
-                ->orderBy('role_id')
-                ->get(),
+            'roles' => Role::query()
+                ->whereIn(DB::raw('UPPER(role_code)'), array_diff(self::ACTIVE_ROLE_CODES, ['ADMIN']))
+                ->orderBy('role_name')
+                ->get(['role_id', 'role_code', 'role_name', 'description']),
         ]);
     }
 
-    /**
-     * Self-registration.
-     *
-     * EVERY new account starts as VIEWER, whatever role was asked for.
-     * The requested role is recorded, never granted: a public form that
-     * let people choose their own permissions would let anyone give
-     * themselves edit rights over the province's asset register.
-     *
-     * What the form does capture is who is asking — designation, and the
-     * area and CSC they work in — written with
-     * registration_source = SELF_REGISTERED and scope_assigned = 0, which
-     * is what puts the account into v_pending_users for an administrator
-     * to act on. Previously neither column was set, so a self-registered
-     * user was stored as though an administrator had created them and
-     * already assigned their scope, and the approval queue stayed empty.
-     */
     public function register(Request $request)
     {
         $data = $request->validate([
-            'full_name'   => 'required|string|min:3|max:120',
-            'email'       => 'required|email|max:150',
-            'phone'       => 'nullable|string|max:25',
-            'password'    => 'required|string|min:10',
-
-            'designation' => 'nullable|string|max:100',
-            'area_id'     => ['nullable', 'string', 'max:12', Rule::exists('areas', 'area_id')],
-            'csc_id'      => ['nullable', 'string', 'max:12', Rule::exists('csc_depots', 'csc_id')],
-            'requested_role' => ['nullable', Rule::in(self::REQUESTABLE_ROLES)],
+            'full_name' => ['required', 'string', 'min:3', 'max:120'],
+            'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')],
+            'phone' => ['required', 'string', 'max:25'],
+            'designation' => ['nullable', 'string', 'max:100'],
+            'area_id' => ['nullable', 'string', 'max:12', Rule::exists('areas', 'area_id')],
+            'requested_role' => [
+                'nullable',
+                'string',
+                Rule::in(array_diff(self::ACTIVE_ROLE_CODES, ['ADMIN'])),
+            ],
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'max:255',
+                'confirmed',
+                'regex:/[a-z]/',
+                'regex:/[A-Z]/',
+                'regex:/[0-9]/',
+            ],
         ]);
 
-        $email = strtolower(trim($data['email']));
-
-        if (User::where('email', $email)->exists()) {
+        $email = mb_strtolower(trim($data['email']));
+        if (! LoginAccess::allows($email)) {
             return response()->json([
-                'message' => 'An account with this email already exists.',
-            ], 409);
+                'message' => 'This system is restricted to its authorized developer account.',
+            ], 403);
         }
 
-        $viewerRoleId = Role::where('role_code', 'VIEWER')->value('role_id') ?? 5;
+        $username = $this->usernameForEmail($email);
 
-        $requestedRoleId = ! empty($data['requested_role'])
-            ? Role::where('role_code', $data['requested_role'])->value('role_id')
-            : null;
+        $user = DB::transaction(function () use ($data, $email, $username, $request) {
+            $guestRole = Role::query()
+                ->whereRaw('UPPER(role_code) = ?', ['GUEST'])
+                ->firstOrFail();
+            $requestedRole = ! empty($data['requested_role'])
+                ? Role::query()->whereRaw('UPPER(role_code) = ?', [$data['requested_role']])->firstOrFail()
+                : null;
 
-        $user = User::create([
-            'role_id'             => $viewerRoleId,
-            'requested_role_id'   => $requestedRoleId,
-            'area_id'             => $data['area_id'] ?? null,
-            'csc_id'              => $data['csc_id'] ?? null,
-            'username'            => $this->uniqueUsername($email),
-            'password_hash'       => Hash::make($data['password']),
-            'full_name'           => trim($data['full_name']),
-            'designation'         => trim($data['designation'] ?? '') ?: null,
-            'email'               => $email,
-            'phone'               => trim($data['phone'] ?? '') ?: null,
-            'registration_source' => 'SELF_REGISTERED',
-            'scope_assigned'      => 0,
-            'is_active'           => true,
-        ]);
+            $user = User::create([
+                'role_id' => $guestRole->role_id,
+                'requested_role_id' => $requestedRole?->role_id,
+                'username' => $username,
+                'email' => $email,
+                'full_name' => trim($data['full_name']),
+                'designation' => isset($data['designation']) ? trim($data['designation']) : null,
+                'phone' => trim($data['phone']),
+                'password_hash' => Hash::make($data['password']),
+                'scope_level' => 'own_records',
+                'area_id' => $data['area_id'] ?? null,
+                'scope_assigned' => false,
+                'must_change_password' => false,
+                'is_active' => true,
+                'registration_source' => 'SELF_REGISTERED',
+            ]);
 
-        // Tell every administrator a request is waiting, rather than
-        // leaving it for someone to find in the Approvals dialog.
-        \App\Support\AdminNotifier::accessRequested($user);
+            AuthAudit::record('user_registration_requested', null, $request, [
+                'user_id' => $user->user_id,
+                'username' => $user->username,
+                'requested_role' => $data['requested_role'] ?? null,
+            ]);
 
-        $token = $user->createToken('web')->plainTextToken;
+            return $user;
+        });
 
         return response()->json([
-            'token'   => $token,
-            'user'    => $this->shape($user),
-            'pending' => true,
-            'message' => 'Account created with read-only access. An administrator will '
-                . 'assign your role and depot before you can record or edit data.',
+            'message' => 'Your account request was submitted. You can sign in to view the public summary while an administrator reviews your request.',
+            'username' => $user->username,
         ], 201);
+    }
+
+    public function sendPasswordResetLink(Request $request)
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:150'],
+        ]);
+        $email = mb_strtolower(trim($data['email']));
+
+        $mailer = config('mail.default');
+        $smtpCredentialsMissing = $mailer === 'smtp'
+            && (
+                blank(config('mail.mailers.smtp.username'))
+                || blank(config('mail.mailers.smtp.password'))
+            );
+
+        if ($mailer === 'log' || $smtpCredentialsMissing) {
+            return response()->json([
+                'message' => 'Password reset email delivery is not configured. Set MAIL_USERNAME and MAIL_PASSWORD for the backend.',
+            ], 503);
+        }
+
+        ResetPasswordNotification::createUrlUsing(function (User $user, string $token): string {
+            $query = http_build_query([
+                'token' => $token,
+                'email' => $user->getEmailForPasswordReset(),
+            ], '', '&', PHP_QUERY_RFC3986);
+
+            return rtrim((string) config('app.frontend_url'), '/') . '/reset-password?' . $query;
+        });
+
+        $status = Password::sendResetLink(['email' => $email]);
+        if (in_array($status, [Password::RESET_LINK_SENT, Password::INVALID_USER], true)) {
+            return response()->json([
+                'message' => 'If an account exists for that address, a reset link is on its way.',
+            ]);
+        }
+
+        if ($status === Password::RESET_THROTTLED) {
+            return response()->json([
+                'message' => 'Please wait before requesting another reset link.',
+            ], 429);
+        }
+
+        return response()->json([
+            'message' => 'Could not send the reset link. Please try again later.',
+        ], 500);
+    }
+
+    public function resetPassword(Request $request)
+    {
+        $data = $request->validate([
+            'token' => ['required', 'string'],
+            'email' => ['required', 'email', 'max:150'],
+            'password' => [
+                'required',
+                'string',
+                'min:10',
+                'max:255',
+                'confirmed',
+                'regex:/[a-z]/',
+                'regex:/[A-Z]/',
+                'regex:/[0-9]/',
+            ],
+        ]);
+        $data['email'] = mb_strtolower(trim($data['email']));
+
+        $status = Password::reset($data, function (User $user, string $password) use ($request): void {
+            $user->forceFill([
+                'password_hash' => Hash::make($password),
+                'must_change_password' => false,
+                'failed_attempts' => 0,
+                'locked_until' => null,
+            ])->save();
+
+            AuthAudit::record('password_reset', $user, $request);
+            event(new PasswordReset($user));
+        });
+
+        if ($status === Password::PASSWORD_RESET) {
+            return response()->json(['message' => 'Your password has been reset.']);
+        }
+
+        return response()->json([
+            'message' => 'This reset link has expired or has already been used.',
+        ], 410);
     }
 
     public function login(Request $request)
     {
         $data = $request->validate([
-            'email'    => 'required|string',
-            'password' => 'required|string',
+            'login' => ['required', 'string', 'max:150'],
+            'password' => ['required', 'string', 'max:255'],
         ]);
 
-        $login = strtolower(trim($data['email']));
-
-        $user = User::where('email', $login)
-            ->orWhere('username', $login)
+        $login = mb_strtolower(trim($data['login']));
+        $user = User::whereRaw('LOWER(username) = ?', [$login])
+            ->orWhereRaw('LOWER(email) = ?', [$login])
             ->first();
 
-        if (! $user) {
+        if (! $user || ! LoginAccess::allows($user->email)) {
+            AuthAudit::record('login_failed', $user, $request, ['login' => $login]);
             $this->fail();
         }
 
         if ($user->locked_until && $user->locked_until->isFuture()) {
-            return response()->json([
-                'message' => 'Account locked. Try again later.',
-            ], 423);
+            AuthAudit::record('login_locked', $user, $request);
+            return response()->json(['message' => 'Account locked. Try again in 15 minutes.'], 423);
         }
 
         if (! Hash::check($data['password'], $user->password_hash)) {
             $user->failed_attempts++;
-            if ($user->failed_attempts >= self::MAX_FAILED_ATTEMPTS) {
+            $locked = $user->failed_attempts >= self::MAX_FAILED_ATTEMPTS;
+            if ($locked) {
                 $user->locked_until = now()->addMinutes(self::LOCK_MINUTES);
                 $user->failed_attempts = 0;
             }
             $user->save();
+            AuthAudit::record($locked ? 'account_locked' : 'login_failed', $user, $request);
+
+            if ($locked) {
+                return response()->json(['message' => 'Too many failed attempts. Try again in 15 minutes.'], 423);
+            }
             $this->fail();
         }
 
         if (! $user->is_active) {
+            AuthAudit::record('inactive_login_denied', $user, $request);
+            return response()->json(['message' => 'This account has been deactivated.'], 403);
+        }
+
+        $roleCode = $user->role?->role_code;
+        if (! in_array($roleCode, self::ACTIVE_ROLE_CODES, true)) {
+            AuthAudit::record('legacy_role_login_denied', $user, $request, [
+                'role_code' => $roleCode,
+            ]);
             return response()->json([
-                'message' => 'This account has been deactivated.',
+                'message' => 'This account needs a role reassigned by an administrator before signing in.',
             ], 403);
         }
 
-        $user->forceFill([
-            'failed_attempts' => 0,
-            'locked_until'    => null,
-            'last_login_at'   => now(),
-        ])->save();
+        DB::transaction(function () use ($user, $request) {
+            $user->forceFill([
+                'failed_attempts' => 0,
+                'locked_until' => null,
+                'last_login_at' => now(),
+            ])->save();
+            AuthAudit::record('login_succeeded', $user, $request);
+        });
 
-        $token = $user->createToken('web')->plainTextToken;
+        Auth::guard('web')->login($user, false);
+        $request->session()->regenerate();
 
         return response()->json([
-            'token' => $token,
-            'user'  => $this->shape($user),
+            'user' => $this->shape($user->fresh()),
         ]);
     }
 
@@ -186,51 +274,93 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
-        $request->user()->currentAccessToken()->delete();
+        $user = $request->user();
+        AuthAudit::record('logout', $user, $request);
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
 
         return response()->json(['message' => 'Signed out.']);
+    }
+
+    public function changePassword(Request $request)
+    {
+        $user = $request->user();
+        $data = $request->validate([
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'max:255',
+                'confirmed',
+                'regex:/[a-z]/',
+                'regex:/[A-Z]/',
+                'regex:/[0-9]/',
+            ],
+        ]);
+
+        if (Hash::check($data['password'], $user->password_hash)) {
+            throw ValidationException::withMessages([
+                'password' => ['Choose a password different from your current password.'],
+            ]);
+        }
+
+        DB::transaction(function () use ($user, $data, $request) {
+            $user->forceFill([
+                'password_hash' => Hash::make($data['password']),
+                'must_change_password' => false,
+                'failed_attempts' => 0,
+                'locked_until' => null,
+            ])->save();
+
+            AuthAudit::record('password_changed', $user, $request);
+        });
+
+        $request->session()->regenerate();
+
+        return response()->json([
+            'message' => 'Password updated.',
+            'user' => $this->shape($user->fresh()),
+        ]);
     }
 
     private function fail(): never
     {
         throw ValidationException::withMessages([
-            'email' => ['That email and password combination is not recognised.'],
+            'login' => ['That username/email and password combination is not recognised.'],
         ]);
     }
 
-    private function uniqueUsername(string $email): string
+    private function usernameForEmail(string $email): string
     {
-        $base = Str::slug(Str::before($email, '@'), '_') ?: 'user';
-        $base = Str::limit($base, 40, '');
-        $name = $base;
-        $i = 1;
-        while (User::where('username', $name)->exists()) {
-            $name = $base . $i++;
+        $localPart = explode('@', $email, 2)[0];
+        $base = strtolower(trim((string) preg_replace('/[^a-z0-9_-]+/i', '_', $localPart), '_-'));
+        $base = substr($base !== '' ? $base : 'user', 0, 42);
+        $username = $base;
+
+        while (User::where('username', $username)->exists()) {
+            $suffix = '_' . random_int(1000, 999999);
+            $username = substr($base, 0, 50 - strlen($suffix)) . $suffix;
         }
 
-        return $name;
+        return $username;
     }
 
     private function shape(User $user): array
     {
         return [
-            'id'          => $user->user_id,
-            'full_name'   => $user->full_name,
-            'username'    => $user->username,
-            'email'       => $user->email,
-            'role_id'     => $user->role_id,
-            'role'        => $user->role?->role_code,
-            'area_id'     => $user->area_id,
-            'csc_id'      => $user->csc_id,
-            'employee_no' => $user->employee_no,
-            'designation' => $user->designation,
-
-            // True while a self-registered account is still waiting for an
-            // administrator to assign its role and depot. The dashboard
-            // reads this to explain why editing is unavailable.
-            'awaiting_approval' => $user->registration_source === 'SELF_REGISTERED'
-                && ! $user->scope_assigned,
-            'requested_role' => $user->requestedRole?->role_code,
+            'id' => $user->user_id,
+            'full_name' => $user->full_name,
+            'username' => $user->username,
+            'email' => $user->email,
+            'role_id' => $user->role_id,
+            'role' => $user->role?->role_code,
+            'scope_level' => $user->scope_level,
+            'area_id' => $user->area_id,
+            'service_centre_id' => $user->service_centre_id ?: $user->csc_id,
+            'must_change_password' => (bool) $user->must_change_password,
+            'is_active' => (bool) $user->is_active,
+            'last_login' => $user->last_login_at,
         ];
     }
 }

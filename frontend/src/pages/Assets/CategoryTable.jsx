@@ -1,27 +1,7 @@
 import React, { useMemo } from 'react';
 
-import DataTable from '../Dashboard/Components/DataTable';
-import { num, formatNumber } from '../Dashboard/Components/data';
-
-/*
- * The main assets, and what is inside each one — as a table.
- *
- * A row is a category: Transformer, Switchgear, Conductor, Pole. Opening
- * it reveals the types it contains, which is the drill-down:
- * "Transformer" opens into Distribution, Bulk, Bulk & Distribution and
- * Mini Hydro, each with its own count. Selecting a type filters the whole
- * page to it, and selecting it again clears the filter, so there is
- * always a way back without hunting for a reset button.
- *
- * This replaced a grid of cards. The figures here are comparisons —
- * which category holds the most, which types have nothing recorded — and
- * a column you can sort answers that in one click, where a card grid
- * makes you read every card and hold the numbers in your head.
- *
- * QUANTITIES ARE PER UNIT, ALWAYS. A category can hold more than one
- * unit of measure, so counted items and measured line get their own
- * columns rather than one total that would add poles to kilometres.
- */
+import DataTable from '../../components/Components/DataTable';
+import { num, formatNumber } from '../../components/Components/data';
 
 const decimalsFor = (unit) => (unit === 'km' ? 3 : 0);
 

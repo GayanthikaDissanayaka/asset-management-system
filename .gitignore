@@ -1,5 +1,6 @@
 # React build
 frontend/build/
+reports/
 
 # Node
 node_modules/
@@ -27,3 +28,6 @@ laravel-skeleton/.env
 # OS
 Thumbs.db
 .DS_Store
+
+# Laravel's generated public storage link
+/backend/public/storage/

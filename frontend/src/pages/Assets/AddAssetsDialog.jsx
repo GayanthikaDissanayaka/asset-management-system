@@ -1,30 +1,79 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
 import axiosClient from '../../api/axiosClient';
-import { describeWriteError } from '../Dashboard/Components/session';
-import { num, formatNumber } from '../Dashboard/Components/data';
+import { describeWriteError } from '../../components/Components/session';
+import { num, formatNumber } from '../../components/Components/data';
+import KvaLabel from '../../components/Components/KvaLabel';
 
 const MAX_ROWS = 12;
+const OTHER = '__other';
+const ADD_NEW = '__add_new';
 
 const blankRow = () => ({
   uid: Math.random().toString(36).slice(2),
   categoryId: '',
   assetTypeId: '',
+  subTypeId: '',
   quantity: '',
   condition: '',
-  // Transformer lines only.
   serialNo: '',
   sinNo: '',
   substation: '',
   capacity: '',
   manufacturer: '',
+  switchCode: '',
+  switchName: '',
+  xCoord: '',
+  yCoord: '',
 });
 
-/* A transformer is recorded one unit at a time, with its own serial
-   number, into the transformer register -- not as a count. */
-const isTransformer = (type) => type?.category_name === 'Transformer';
+const isTransformer = (type) => /^TX_/i.test(type?.type_code || '');
+const isSwitchgear = (type) => /^SW_/i.test(type?.type_code || '');
+const isUnit = (type) => isTransformer(type) || isSwitchgear(type);
+const isBoundaryMeter = (type) => /^BM_/i.test(type?.type_code || '');
+const isLineType = (type) => /^LN_/i.test(type?.type_code || '');
+const isConductorParent = (type) => ['LN_LV', 'LN_MV'].includes(type?.type_code);
+const canAddType = (type) => ['POLE_RC', 'POLE_PSC'].includes(type?.type_code);
+const subRequired = (type) => isTransformer(type) || isConductorParent(type);
+const hasSubList = (type, subs) =>
+  !!type && (subs.length > 0 || canAddType(type) || isTransformer(type));
+const voltageOf = (type) =>
+  ({ LN_LV: 'LV', LN_MV: 'MV', LN_HV: 'HV' }[type?.type_code] || null);
+const subLabel = (type) =>
+  isTransformer(type) ? 'Capacity (kVA)' : isConductorParent(type) ? 'Conductor' : 'Sub-type';
+
+// The only types this dialog offers, in display order.
+const OFFERED = [
+  'TX_DIST', 'TX_BULK', 'TX_BULK_DIST',
+  'SW_REMOTE', 'SW_MANUAL', 'SW_AUTO_RECLOSER', 'SW_LOAD_BREAK', 'SW_DDLO', 'SW_RMU', 'SW_ISOLATOR',
+  'MH_PLANT', 'SOLAR_PV', 'DENDRO',
+  'LN_POLE', 'LN_TOWER', 'LN_LV', 'LN_MV', 'LN_HV', 'CB_UG', 'BM_STD',
+  'POLE_WOODEN', 'POLE_RC', 'POLE_PSC', 'POLE_STEEL',
+];
 
 const decimalsFor = (unit) => (unit === 'km' ? 3 : 0);
+
+const bySubOrder = (a, b) =>
+  Number(a.display_order ?? 0) - Number(b.display_order ?? 0) ||
+  String(a.type_name).localeCompare(String(b.type_name), undefined, { numeric: true });
+
+const CODE_PARENT = {
+  CD_FLY: 'LN_LV',
+  CD_ABC: 'LN_LV',
+  CD_WEASEL: 'LN_MV',
+  CD_RACOON: 'LN_MV',
+  CD_COPPER: 'LN_MV',
+  CD_LYNX: 'LN_MV',
+  CD_ZEBRA: 'LN_MV',
+};
+
+const CAPACITY_CODE = /^(TX_BULK_DIST|TX_BULK|TX_DIST)_\d+$/;
+
+const kvaOf = (type) => {
+  if (type?.rated_kva != null && type.rated_kva !== '') return Number(type.rated_kva);
+  const n = parseFloat(type?.type_name);
+  return Number.isFinite(n) ? n : null;
+};
 
 const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
   const [areaId, setAreaId] = useState('');
@@ -32,14 +81,14 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
   const [rows, setRows] = useState([blankRow()]);
   const [remarks, setRemarks] = useState('');
   const [installDate, setInstallDate] = useState('');
+  const [extraTypes, setExtraTypes] = useState([]);
+  const [newTypeName, setNewTypeName] = useState({});
 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [result, setResult] = useState(null);
 
-  // A fresh dialog every time it opens, so a previous entry never bleeds
-  // into the next one.
   useEffect(() => {
     if (!open) return;
     setAreaId('');
@@ -47,6 +96,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
     setRows([blankRow()]);
     setRemarks('');
     setInstallDate('');
+    setNewTypeName({});
     setErrors({});
     setSaveError('');
     setResult(null);
@@ -66,16 +116,14 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
       areas: options?.areas || [],
       cscs: options?.cscs || [],
       categories: options?.categories || [],
-      types: options?.types || [],
+      types: [...(options?.types || []), ...extraTypes],
       conditions: options?.conditions || [],
     }),
-    [options]
+    [options, extraTypes]
   );
 
   const ready = Boolean(options) && areas.length > 0;
 
-  /* Only CSCs in the chosen area. An asset belongs to exactly one place,
-     so unlike a segment there is no reason to offer the others. */
   const cscChoices = useMemo(
     () => cscs.filter((c) => !areaId || String(c.area_id) === String(areaId)),
     [cscs, areaId]
@@ -87,31 +135,108 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
     return map;
   }, [types]);
 
+  const tree = useMemo(() => {
+    const idByCode = new Map(types.map((t) => [t.type_code, String(t.asset_type_id)]));
+
+    const parentIdOf = (t) => {
+      if (t.parent_type_id) return String(t.parent_type_id);
+      const code = CODE_PARENT[t.type_code] || CAPACITY_CODE.exec(t.type_code || '')?.[1];
+      return (code && idByCode.get(code)) || null;
+    };
+
+    const childrenOf = new Map();
+    const mainTypes = [];
+
+    for (const t of types) {
+      const offered = OFFERED.includes(t.type_code);
+      if (offered) mainTypes.push(t);
+      const parentId = parentIdOf(t);
+      if (!offered && parentId && typeById.has(parentId)) {
+        if (!childrenOf.has(parentId)) childrenOf.set(parentId, []);
+        childrenOf.get(parentId).push(t);
+      }
+    }
+    for (const list of childrenOf.values()) list.sort(bySubOrder);
+    mainTypes.sort((a, b) => OFFERED.indexOf(a.type_code) - OFFERED.indexOf(b.type_code));
+
+    return { childrenOf, mainTypes };
+  }, [types, typeById]);
+
+  // kVA rows that are not attached to any transformer type (shared by all of them)
+  const sharedCapacities = useMemo(
+    () =>
+      types
+        .filter(
+          (t) =>
+            t.rated_kva != null &&
+            t.rated_kva !== '' &&
+            !OFFERED.includes(t.type_code)
+        )
+        .sort((a, b) => kvaOf(a) - kvaOf(b)),
+    [types]
+  );
+
+  const subTypesOf = (type) => {
+    if (!type) return [];
+    const own = tree.childrenOf.get(String(type.asset_type_id)) || [];
+    if (own.length === 0 && isTransformer(type)) {
+      return sharedCapacities.filter(
+        (t) => String(t.category_id) === String(type.category_id)
+      );
+    }
+    return own;
+  };
+
+  // The type that is actually saved for a line (null while it is incomplete).
+  const leafOf = (row) => {
+    const main = typeById.get(String(row.assetTypeId));
+    if (!main) return null;
+    if (!hasSubList(main, subTypesOf(main))) return main;
+    if (row.subTypeId === OTHER) return main;
+    if (!row.subTypeId) return subRequired(main) ? null : main;
+    if (row.subTypeId === ADD_NEW) return null;
+    return typeById.get(String(row.subTypeId)) || null;
+  };
+
   const chosenCsc = cscs.find((c) => String(c.csc_id) === String(cscId));
 
   const setRow = (uid, patch) =>
-    setRows((list) =>
-      list.map((r) => (r.uid === uid ? { ...r, ...patch } : r))
-    );
+    setRows((list) => list.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
 
-  /* What this entry adds, per unit, updated as it is typed — so the
-     total is visible before the save rather than only after it. */
-  const pending = useMemo(() => {
-    const byUnit = new Map();
+  const clearError = (key) =>
+    setErrors((found) => {
+      if (!(key in found)) return found;
+      const { [key]: _gone, ...rest } = found;
+      return rest;
+    });
 
-    for (const row of rows) {
-      const type = typeById.get(String(row.assetTypeId));
-      const qty = isTransformer(type) ? 1 : num(row.quantity);
-      if (!type || qty <= 0) continue;
-
-      byUnit.set(
-        type.unit_of_measure,
-        (byUnit.get(type.unit_of_measure) || 0) + qty
-      );
+  const addNewType = async (row, main) => {
+    const name = (newTypeName[row.uid] || '').trim();
+    if (!name) return;
+    try {
+      const { data } = await axiosClient.post('/network/asset-types', {
+        parent_type_id: main.asset_type_id,
+        type_name: name,
+      });
+      setExtraTypes((list) => [...list, data.type]);
+      setRow(row.uid, { subTypeId: String(data.type.asset_type_id) });
+      setNewTypeName((m) => ({ ...m, [row.uid]: '' }));
+      clearError(`subtype-${row.uid}`);
+    } catch (err) {
+      setErrors((found) => ({ ...found, [`subtype-${row.uid}`]: describeWriteError(err) }));
     }
+  };
 
+  const pending = (() => {
+    const byUnit = new Map();
+    for (const row of rows) {
+      const leaf = leafOf(row);
+      const qty = isUnit(leaf) ? 1 : num(row.quantity);
+      if (!leaf || qty <= 0) continue;
+      byUnit.set(leaf.unit_of_measure, (byUnit.get(leaf.unit_of_measure) || 0) + qty);
+    }
     return Array.from(byUnit, ([unit, quantity]) => ({ unit, quantity }));
-  }, [rows, typeById]);
+  })();
 
   const validate = () => {
     const found = {};
@@ -127,11 +252,43 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
         continue;
       }
 
-      const rowType = typeById.get(String(row.assetTypeId));
+      const main = typeById.get(String(row.assetTypeId));
+      const subs = subTypesOf(main);
+      if (hasSubList(main, subs)) {
+        if (row.subTypeId === ADD_NEW) {
+          found[`subtype-${row.uid}`] = 'Save the new type first, or pick one from the list.';
+          continue;
+        }
+        if (subRequired(main) && !row.subTypeId) {
+          const label = isTransformer(main)
+            ? 'capacity (kVA)'
+            : subLabel(main).toLowerCase();
+          found[`subtype-${row.uid}`] = `Choose the ${label}.`;
+          continue;
+        }
+        if (row.subTypeId === OTHER && num(row.capacity) <= 0) {
+          found[`subtype-${row.uid}`] = 'Type the kVA rating.';
+          continue;
+        }
+      }
+
+      const rowType = leafOf(row);
       if (isTransformer(rowType)) {
         if (!row.serialNo.trim()) found[`serial-${row.uid}`] = 'Enter the serial number.';
         if (!row.substation.trim()) found[`sub-${row.uid}`] = 'Enter the substation it serves.';
         continue;
+      }
+      if (isSwitchgear(rowType)) {
+        if (!row.switchCode.trim()) found[`code-${row.uid}`] = 'Enter the switch code.';
+        continue;
+      }
+
+      if (isBoundaryMeter(rowType)) {
+        const xs = String(row.xCoord).trim();
+        const ys = String(row.yCoord).trim();
+        if (xs === '' || ys === '' || !Number.isFinite(Number(xs)) || !Number.isFinite(Number(ys))) {
+          found[`xy-${row.uid}`] = 'Enter both Start X and End Y as numbers.';
+        }
       }
 
       const qty = num(row.quantity);
@@ -140,21 +297,25 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
         continue;
       }
 
-      /* Whole numbers where the type is counted rather than measured.
-         The database enforces this too; catching it here saves a round
-         trip and points at the row that is wrong. */
-      const type = typeById.get(String(row.assetTypeId));
-      if (type && !type.allow_decimal && qty % 1 !== 0) {
-        found[`qty-${row.uid}`] = `${type.type_name} is counted in whole ${type.unit_of_measure}.`;
+      if (rowType && !rowType.allow_decimal && qty % 1 !== 0) {
+        found[`qty-${row.uid}`] = `${rowType.type_name} is counted in whole ${rowType.unit_of_measure}.`;
       }
     }
 
     const serials = rows
-      .filter((r) => isTransformer(typeById.get(String(r.assetTypeId))))
+      .filter((r) => isTransformer(leafOf(r)))
       .map((r) => r.serialNo.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
       .filter(Boolean);
     if (new Set(serials).size !== serials.length) {
       found.rows = 'The same serial number is entered twice.';
+    }
+
+    const codes = rows
+      .filter((r) => isSwitchgear(leafOf(r)))
+      .map((r) => r.switchCode.trim().toUpperCase())
+      .filter(Boolean);
+    if (new Set(codes).size !== codes.length) {
+      found.rows = 'The same switch code is entered twice.';
     }
 
     setErrors(found);
@@ -167,17 +328,14 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
     setSaving(true);
     setSaveError('');
 
-    const txRows = rows.filter((r) => isTransformer(typeById.get(String(r.assetTypeId))));
-    const countRows = rows.filter(
-      (r) => r.assetTypeId && !isTransformer(typeById.get(String(r.assetTypeId))) && num(r.quantity) > 0
-    );
+    const txRows = rows.filter((r) => isTransformer(leafOf(r)));
+    const swRows = rows.filter((r) => isSwitchgear(leafOf(r)));
+    const countRows = rows.filter((r) => {
+      const leaf = leafOf(r);
+      return leaf && !isUnit(leaf) && num(r.quantity) > 0;
+    });
 
     const common = {
-      /* Sent as the STRING it is. These ids are codes now -- 'CSC-001',
-         'TYP-012' -- and Number() turns every one of them into NaN,
-         which JSON.stringify writes as null. The server then answers
-         "The csc id field is required" about a field the form had
-         filled in. */
       csc_id: cscId,
       install_date: installDate || null,
       remarks: remarks.trim() || null,
@@ -186,64 +344,100 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
     const added = [];
     const messages = [];
     let last = null;
-    let txSaved = false;
+    const savedParts = [];
 
     try {
-      /* Transformers first: they are the lines most likely to be refused
-         (a serial number already recorded), and refusing them before the
-         counted lines are written keeps a failed save from half-saving. */
       if (txRows.length > 0) {
         const { data } = await axiosClient.post('/network/transformers', {
           ...common,
-          transformers: txRows.map((r) => ({
-            asset_type_id: r.assetTypeId,
-            serial_no: r.serialNo.trim(),
-            old_sin_no: r.sinNo.trim() || null,
-            substation_name: r.substation.trim(),
-            capacity_kva: r.capacity === '' ? null : num(r.capacity),
-            manufacturer: r.manufacturer.trim() || null,
-            condition_status: r.condition || null,
+          transformers: txRows.map((r) => {
+            const main = typeById.get(String(r.assetTypeId));
+            const leaf = leafOf(r);
+            const fixedKva = leaf && leaf !== main ? kvaOf(leaf) : null;
+            return {
+              asset_type_id: main.asset_type_id,
+              serial_no: r.serialNo.trim(),
+              old_sin_no: r.sinNo.trim() || null,
+              substation_name: r.substation.trim(),
+              capacity_kva:
+                fixedKva != null ? fixedKva : r.subTypeId === OTHER ? num(r.capacity) : null,
+              manufacturer: r.manufacturer.trim() || null,
+              condition_status: r.condition || null,
+            };
+          }),
+        });
+        last = data;
+        added.push(...(data.added || []));
+        if (data.message) messages.push(data.message);
+        savedParts.push('transformers');
+        setRows((list) => list.filter((r) => !isTransformer(leafOf(r))));
+      }
+
+      if (swRows.length > 0) {
+        const { data } = await axiosClient.post('/network/switchgear', {
+          csc_id: cscId,
+          remarks: common.remarks,
+          switchgear: swRows.map((r) => ({
+            asset_type_id: leafOf(r).asset_type_id,
+            switch_code: r.switchCode.trim(),
+            switch_name: r.switchName.trim() || null,
+            nearest_substation: r.substation.trim() || null,
           })),
         });
         last = data;
-        added.push(...data.added);
-        messages.push(data.message);
-        txSaved = true;
-        // Saved: take them off the form so a retry cannot enter them twice.
-        setRows((list) => list.filter((r) => !isTransformer(typeById.get(String(r.assetTypeId)))));
+        added.push(...(data.added || []));
+        if (data.message) messages.push(data.message);
+        savedParts.push('switches');
+        setRows((list) => list.filter((r) => !isSwitchgear(leafOf(r))));
       }
 
       if (countRows.length > 0) {
         const { data } = await axiosClient.post('/network/assets/records', {
           ...common,
-          items: countRows.map((r) => ({
-            asset_type_id: r.assetTypeId,
-            quantity: num(r.quantity),
-            condition_status: r.condition || null,
-          })),
+          items: countRows.map((r) => {
+            const main = typeById.get(String(r.assetTypeId));
+            const voltage = voltageOf(main);
+            return {
+              asset_type_id: leafOf(r).asset_type_id,
+              quantity: num(r.quantity),
+              condition_status: r.condition || null,
+              ...(isLineType(main)
+                ? { line_type_id: r.assetTypeId, ...(voltage ? { voltage_class: voltage } : {}) }
+                : {}),
+              ...(isBoundaryMeter(leafOf(r))
+                ? { x_coord: Number(r.xCoord), y_coord: Number(r.yCoord) }
+                : {}),
+            };
+          }),
         });
         last = data;
-        added.push(...data.added);
-        messages.push(data.message);
+        added.push(...(data.added || []));
+        if (data.message) messages.push(data.message);
       }
 
       const combined = { ...last, added, message: messages.join(' ') };
       setResult(combined);
-      // The page behind reloads now, so its totals already include this
-      // entry by the time the dialog is closed.
       onSaved?.(combined);
     } catch (err) {
-      const why = describeWriteError(err);
-      setSaveError(txSaved ? `The transformers were saved. The other lines were not: ${why}` : why);
-      if (txSaved && last) onSaved?.(last);
+      console.error('[AddAssetsDialog] save failed:', err?.response?.data || err);
+
+      const why =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        describeWriteError(err);
+
+      setSaveError(
+        savedParts.length > 0
+          ? `The ${savedParts.join(' and ')} were saved. The other lines were not: ${why}`
+          : why
+      );
+
+      if (savedParts.length > 0 && last) onSaved?.(last);
     } finally {
       setSaving(false);
     }
   };
 
-  /* Back to the form, keeping the place. Entries arrive in batches for
-     one CSC, and re-picking the area and CSC each time is the friction
-     that makes people save one big wrong row instead. */
   const addMoreHere = () => {
     setRows([blankRow()]);
     setRemarks('');
@@ -275,12 +469,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
             </p>
           </div>
 
-          <button
-            type="button"
-            className="dialog-close"
-            onClick={onClose}
-            aria-label="Close"
-          >
+          <button type="button" className="dialog-close" onClick={onClose} aria-label="Close">
             &times;
           </button>
         </header>
@@ -292,7 +481,6 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
 
           {optionsError && <div className="dialog-error">{optionsError}</div>}
 
-          {/* ---------------- after saving: the summary ---------------- */}
           {result ? (
             <>
               <div className="ax-saved-banner">{result.message}</div>
@@ -301,12 +489,14 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                 <h3>What this entry added</h3>
                 <ul className="ax-holdings">
                   {result.added.map((a) => (
-                    <li key={a.asset_id ?? `tx-${a.transformer_id}`}>
+                    <li key={a.record_id ?? a.transformer_id ?? a.switchgear_id}>
                       <span className="ax-holding-name">
                         {a.type_name}
                         <em className="ax-holding-cat">
                           {a.serial_no
                             ? `Serial ${a.serial_no} · ${a.substation_name}`
+                            : a.switch_code
+                            ? `Switch ${a.switch_code}${a.nearest_substation ? ` · ${a.nearest_substation}` : ''}`
                             : a.category_name}
                         </em>
                       </span>
@@ -349,9 +539,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                         {formatNumber(c.quantity, decimalsFor(c.unit_of_measure))}{' '}
                         <em>{c.unit_of_measure}</em>
                       </span>
-                      <span className="ax-holding-recs">
-                        {formatNumber(c.records)} records
-                      </span>
+                      <span className="ax-holding-recs">{formatNumber(c.records)} records</span>
                     </li>
                   ))}
                 </ul>
@@ -363,7 +551,6 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
               </p>
             </>
           ) : (
-            /* ------------------ before saving: the form ------------------ */
             <>
               <div className="field-grid">
                 <label className="field">
@@ -393,9 +580,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                     disabled={!ready}
                     className={errors.cscId ? 'invalid' : ''}
                   >
-                    <option value="">
-                      {areaId ? 'Select a CSC' : 'All CSCs'}
-                    </option>
+                    <option value="">{areaId ? 'Select a CSC' : 'All CSCs'}</option>
                     {cscChoices.map((c) => (
                       <option key={c.csc_id} value={c.csc_id}>
                         {c.csc_name} ({c.csc_code})
@@ -432,28 +617,42 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
 
                 <ul className="ax-add-rows">
                   {rows.map((row, index) => {
-                    const type = typeById.get(String(row.assetTypeId));
+                    const main = typeById.get(String(row.assetTypeId));
+                    const subChoices = subTypesOf(main);
+                    const hasSub = hasSubList(main, subChoices);
+                    const showLabels = index === 0;
+                    const leaf = leafOf(row);
+                    const type = leaf || main;
+                    const txType = isTransformer(type);
+                    const swType = isSwitchgear(type);
+                    const bmType = isBoundaryMeter(type);
+                    const fixedKva = leaf && leaf !== main ? kvaOf(leaf) : null;
+
                     const typeChoices = row.categoryId
-                      ? types.filter(
+                      ? tree.mainTypes.filter(
                           (t) => String(t.category_id) === String(row.categoryId)
                         )
-                      : types;
+                      : [];
 
                     return (
                       <li key={row.uid} className="ax-add-row">
                         <label className="field">
-                          <span>{index === 0 ? 'Main asset' : ''}</span>
+                          <span>{showLabels ? 'Main asset *' : ''}</span>
                           <select
                             value={row.categoryId}
                             onChange={(e) =>
                               setRow(row.uid, {
                                 categoryId: e.target.value,
                                 assetTypeId: '',
+                                subTypeId: '',
+                                capacity: '',
+                                xCoord: '',
+                                yCoord: '',
                               })
                             }
                             disabled={!ready}
                           >
-                            <option value="">All categories</option>
+                            <option value="">Select</option>
                             {categories.map((c) => (
                               <option key={c.category_id} value={c.category_id}>
                                 {c.category_name}
@@ -463,13 +662,19 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                         </label>
 
                         <label className="field">
-                          <span>{index === 0 ? 'Asset type *' : ''}</span>
+                          <span>{showLabels ? 'Type *' : ''}</span>
                           <select
                             value={row.assetTypeId}
                             onChange={(e) =>
-                              setRow(row.uid, { assetTypeId: e.target.value })
+                              setRow(row.uid, {
+                                assetTypeId: e.target.value,
+                                subTypeId: '',
+                                capacity: '',
+                                xCoord: '',
+                                yCoord: '',
+                              })
                             }
-                            disabled={!ready}
+                            disabled={!ready || !row.categoryId}
                             className={errors[`type-${row.uid}`] ? 'invalid' : ''}
                           >
                             <option value="">Select a type</option>
@@ -480,59 +685,126 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                             ))}
                           </select>
                           {errors[`type-${row.uid}`] && (
-                            <em className="field-error">
-                              {errors[`type-${row.uid}`]}
-                            </em>
+                            <em className="field-error">{errors[`type-${row.uid}`]}</em>
                           )}
                         </label>
 
-                        {isTransformer(type) ? (
+                        {hasSub && (
+                          <label className="field">
+                            <span>
+                              {showLabels && (
+                                <>
+                                  {isTransformer(main) ? (
+                                    <>Capacity (<KvaLabel>kVA</KvaLabel>)</>
+                                  ) : (
+                                    subLabel(main)
+                                  )}
+                                  {subRequired(main) ? ' *' : ''}
+                                </>
+                              )}
+                            </span>
+                            <select
+                              value={row.subTypeId}
+                              onChange={(e) => {
+                                setRow(row.uid, { subTypeId: e.target.value, capacity: '' });
+                                clearError(`subtype-${row.uid}`);
+                              }}
+                              className={errors[`subtype-${row.uid}`] ? 'invalid' : ''}
+                            >
+                              <option value="">
+                                {subRequired(main) ? 'Select' : 'Not specified'}
+                              </option>
+                              {subChoices.map((t) => (
+                                <option key={t.asset_type_id} value={t.asset_type_id}>
+                                  {isTransformer(main) && kvaOf(t) != null
+                                    ? `${kvaOf(t)} kVA`
+                                    : t.type_name}
+                                </option>
+                              ))}
+                              {isTransformer(main) && (
+                                <option value={OTHER}>Other (type kVA)</option>
+                              )}
+                              {canAddType(main) && (
+                                <option value={ADD_NEW}>+ Add new type</option>
+                              )}
+                            </select>
+                            {errors[`subtype-${row.uid}`] && (
+                              <em className="field-error">{errors[`subtype-${row.uid}`]}</em>
+                            )}
+                          </label>
+                        )}
+
+                        {hasSub && row.subTypeId === ADD_NEW && (
+                          <div className="field">
+                            <span>{showLabels ? 'New type name' : ''}</span>
+                            <div className="ax-qty-input">
+                              <input
+                                type="text"
+                                maxLength={80}
+                                value={newTypeName[row.uid] || ''}
+                                onChange={(e) =>
+                                  setNewTypeName((m) => ({ ...m, [row.uid]: e.target.value }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="dash-btn-quiet dash-btn-sm"
+                                onClick={() => addNewType(row, main)}
+                              >
+                                Save
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {txType || swType ? (
                           <div className="field ax-qty">
-                            <span>{index === 0 ? 'Quantity *' : ''}</span>
+                            <span>{showLabels ? 'Quantity *' : ''}</span>
                             <div
                               className="ax-qty-input"
-                              title="Each transformer is one unit with its own serial number"
+                              title={
+                                txType
+                                  ? 'Each transformer is one unit with its own serial number'
+                                  : 'Each switch is one unit with its own switch code'
+                              }
                             >
-                              <input type="text" value="1" disabled aria-label="One transformer" />
+                              <input
+                                type="text"
+                                value="1"
+                                disabled
+                                aria-label={txType ? 'One transformer' : 'One switch'}
+                              />
                               <em>nos</em>
                             </div>
                           </div>
                         ) : (
-                        <label className="field ax-qty">
-                          <span>
-                            {index === 0 ? 'Quantity *' : ''}
-                          </span>
-                          <div className="ax-qty-input">
-                            <input
-                              type="number"
-                              min="0"
-                              step={type?.allow_decimal ? '0.001' : '1'}
-                              value={row.quantity}
-                              placeholder="0"
-                              onChange={(e) =>
-                                setRow(row.uid, { quantity: e.target.value })
-                              }
-                              className={errors[`qty-${row.uid}`] ? 'invalid' : ''}
-                            />
-                            {/* The unit follows the type and is never
-                                typed; the database overwrites it anyway. */}
-                            <em>{type?.unit_of_measure || '—'}</em>
-                          </div>
-                          {errors[`qty-${row.uid}`] && (
-                            <em className="field-error">
-                              {errors[`qty-${row.uid}`]}
-                            </em>
-                          )}
-                        </label>
+                          <label className="field ax-qty">
+                            <span>{showLabels ? 'Quantity *' : ''}</span>
+                            <div className="ax-qty-input">
+                              <input
+                                type="number"
+                                min="0"
+                                step={type?.allow_decimal ? '0.001' : '1'}
+                                value={row.quantity}
+                                placeholder="0"
+                                onChange={(e) => setRow(row.uid, { quantity: e.target.value })}
+                                className={errors[`qty-${row.uid}`] ? 'invalid' : ''}
+                              />
+                              <em>{type?.unit_of_measure || '—'}</em>
+                            </div>
+                            {errors[`qty-${row.uid}`] && (
+                              <em className="field-error">{errors[`qty-${row.uid}`]}</em>
+                            )}
+                          </label>
                         )}
 
                         <label className="field">
-                          <span>{index === 0 ? 'Condition' : ''}</span>
+                          <span>{showLabels ? 'Condition' : ''}</span>
                           <select
-                            value={row.condition}
-                            onChange={(e) =>
-                              setRow(row.uid, { condition: e.target.value })
-                            }
+                            value={swType ? '' : row.condition}
+                            onChange={(e) => setRow(row.uid, { condition: e.target.value })}
+                            disabled={swType}
+                            title={swType ? 'Condition is not kept for switchgear' : undefined}
                           >
                             <option value="">Not recorded</option>
                             {conditions
@@ -561,7 +833,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                           &times;
                         </button>
 
-                        {isTransformer(type) && (
+                        {txType && (
                           <div className="ax-tx-fields">
                             <p className="ax-tx-note">
                               Recorded as one transformer in the register, with its own serial number.
@@ -608,16 +880,23 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                               />
                             </label>
 
-                            <label className="field">
-                              <span>Capacity (kVA)</span>
-                              <input
-                                type="number"
-                                min="0"
-                                value={row.capacity}
-                                placeholder="e.g. 250"
-                                onChange={(e) => setRow(row.uid, { capacity: e.target.value })}
-                              />
-                            </label>
+                            {fixedKva != null ? (
+                              <label className="field">
+                                <span>Capacity (<KvaLabel>kVA</KvaLabel>)</span>
+                                <input type="text" value={fixedKva} disabled />
+                              </label>
+                            ) : row.subTypeId === OTHER ? (
+                              <label className="field">
+                                <span>Capacity (<KvaLabel>kVA</KvaLabel>) *</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={row.capacity}
+                                  placeholder="e.g. 250"
+                                  onChange={(e) => setRow(row.uid, { capacity: e.target.value })}
+                                />
+                              </label>
+                            ) : null}
 
                             <label className="field">
                               <span>Manufacturer</span>
@@ -629,6 +908,84 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                                 onChange={(e) => setRow(row.uid, { manufacturer: e.target.value })}
                               />
                             </label>
+                          </div>
+                        )}
+
+                        {swType && (
+                          <div className="ax-tx-fields">
+                            <p className="ax-tx-note">
+                              Recorded as one switch in the switchgear register, with its own switch code.
+                            </p>
+
+                            <label className="field">
+                              <span>Switch code *</span>
+                              <input
+                                type="text"
+                                value={row.switchCode}
+                                maxLength={30}
+                                placeholder="e.g. BDL-AR-003"
+                                onChange={(e) => setRow(row.uid, { switchCode: e.target.value })}
+                                className={errors[`code-${row.uid}`] ? 'invalid' : ''}
+                              />
+                              {errors[`code-${row.uid}`] && (
+                                <em className="field-error">{errors[`code-${row.uid}`]}</em>
+                              )}
+                            </label>
+
+                            <label className="field">
+                              <span>Name</span>
+                              <input
+                                type="text"
+                                value={row.switchName}
+                                maxLength={200}
+                                onChange={(e) => setRow(row.uid, { switchName: e.target.value })}
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span>Nearest substation</span>
+                              <input
+                                type="text"
+                                value={row.substation}
+                                maxLength={120}
+                                placeholder="e.g. Lower King Street"
+                                onChange={(e) => setRow(row.uid, { substation: e.target.value })}
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        {bmType && (
+                          <div className="ax-tx-fields">
+                            <p className="ax-tx-note">Enter the Start X and End Y values.</p>
+
+                            <label className="field">
+                              <span>Start X *</span>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                value={row.xCoord}
+                                onChange={(e) => setRow(row.uid, { xCoord: e.target.value })}
+                                className={errors[`xy-${row.uid}`] ? 'invalid' : ''}
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span>End Y *</span>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                value={row.yCoord}
+                                onChange={(e) => setRow(row.uid, { yCoord: e.target.value })}
+                                className={errors[`xy-${row.uid}`] ? 'invalid' : ''}
+                              />
+                            </label>
+
+                            {errors[`xy-${row.uid}`] && (
+                              <em className="field-error">{errors[`xy-${row.uid}`]}</em>
+                            )}
                           </div>
                         )}
                       </li>
@@ -656,10 +1013,7 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
                 <div className="ax-pending">
                   This entry adds{' '}
                   {pending
-                    .map(
-                      (p) =>
-                        `${formatNumber(p.quantity, decimalsFor(p.unit))} ${p.unit}`
-                    )
+                    .map((p) => `${formatNumber(p.quantity, decimalsFor(p.unit))} ${p.unit}`)
                     .join(' and ')}
                   {chosenCsc ? ` to ${chosenCsc.csc_name} CSC.` : '.'}
                 </div>
@@ -676,18 +1030,10 @@ const AddAssetsDialog = ({ open, options, optionsError, onClose, onSaved }) => {
           <div className="dialog-foot-right">
             {result ? (
               <>
-                <button
-                  type="button"
-                  className="dash-btn-quiet"
-                  onClick={addMoreHere}
-                >
+                <button type="button" className="dash-btn-quiet" onClick={addMoreHere}>
                   Add more here
                 </button>
-                <button
-                  type="button"
-                  className="dash-btn-primary"
-                  onClick={onClose}
-                >
+                <button type="button" className="dash-btn-primary" onClick={onClose}>
                   Done
                 </button>
               </>

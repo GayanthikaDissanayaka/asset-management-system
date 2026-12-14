@@ -25,11 +25,11 @@ class Feeder extends Model
      */
     public $incrementing = false;
     protected $keyType = 'string';
-    protected $fillable = ['depot_id', 'feeder_code', 'feeder_name', 'voltage_kv', 'status'];
+    protected $fillable = ['origin_csc_id', 'feeder_code', 'feeder_name', 'voltage_level', 'status'];
 
     public function depot()
     {
-        return $this->belongsTo(Depot::class, 'depot_id');
+        return $this->belongsTo(Depot::class, 'origin_csc_id', 'csc_id');
     }
 
     public function assets()
